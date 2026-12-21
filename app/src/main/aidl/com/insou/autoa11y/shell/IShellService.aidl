@@ -27,5 +27,8 @@ interface IShellService {
     String queryAppOps(String op, String mode) = 7;
 
     // Transaction 8 retired (incomplete dumpsys enumeration).
+    // Filtered listener connections only. Empty on unsupported output.
+    String notificationConnections() = 9;
+
     void destroy() = 16777114;
 }

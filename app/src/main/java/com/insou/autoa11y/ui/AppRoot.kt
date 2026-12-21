@@ -179,6 +179,7 @@ fun AppRoot() {
                 pages = listOf(
                     {
                         A11yScreen(
+                            active = selected == 0,
                             contentPadding = contentPadding,
                             listState = listStates[0],
                             scrollBehavior = scrollBehaviors[0],
@@ -205,6 +206,7 @@ fun AppRoot() {
                     },
                     {
                         NotifPermsScreen(
+                            active = selected == 3,
                             contentPadding = contentPadding,
                             listState = listStates[3],
                             scrollBehavior = scrollBehaviors[3],

@@ -11,6 +11,8 @@
 - **HyperOS 4 玻璃界面**：全页共享根 `Scaffold`、`GlassTopAppBar`（大标题折叠、`GlassIconButton`）、`GlassNavigationBar`（悬浮液态玻璃胶囊导航栏）与单层 `LayerBackdrop`，搭配 `CardSegment` 列表虚拟化与异步位图图标缓存。
 - **开关动画**：滑块与颜色平滑过渡，权限写入在后台执行；无障碍服务在动画完成后重新分组，写入失败时回退状态。
 
+无障碍与通知使用权页面在切回标签、恢复前台及授权设置变化后刷新。开关表示授权，连接状态为最近一次查询的快照。通知连接信息需 Shizuku，系统输出无法识别时显示“连接状态未知”。
+
 ## 前提
 
 设备已安装并运行 Shizuku（API 23+ 模式），且已授予本应用授权。所有特权操作在 Shizuku UserService（shell uid）中执行，App 自身不申请敏感权限（仅 `QUERY_ALL_PACKAGES`）。

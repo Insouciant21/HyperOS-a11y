@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.insou.autoa11y.data.statusSummary
 import com.insou.autoa11y.data.DeviceStore
 import com.insou.autoa11y.data.ServiceEntry
 import com.insou.autoa11y.shell.ShellGateway
@@ -37,6 +38,7 @@ private fun norm(c: String): String =
 
 @Composable
 fun A11yScreen(
+    active: Boolean,
     contentPadding: PaddingValues,
     listState: LazyListState,
     scrollBehavior: ScrollBehavior,
@@ -49,17 +51,24 @@ fun A11yScreen(
     var entries by remember { mutableStateOf<List<ServiceEntry>>(emptyList()) }
     var enabled by remember { mutableStateOf<Set<String>>(emptySet()) }
     var groupedEnabled by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var writeError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busyComponent by remember { mutableStateOf<String?>(null) }
 
+    var connected by remember { mutableStateOf<Set<String>?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
     suspend fun reload() {
-        if (busyComponent != null || refreshing) return
+        if (busyComponent != null) return
         refreshing = true
         try {
-            val installed = DeviceStore.installedA11y(context)
+            val installed = DeviceStore.installedA11y(context).ifEmpty {
+                // Some devices briefly return an empty list just after an app update.
+                delay(500)
+                DeviceStore.installedA11y(context)
+            }
             val cur = DeviceStore.enabledA11y(context).map(::norm).toSet()
+                .intersect(installed.map { it.component }.toSet())
             entries = installed
             enabled = cur
             groupedEnabled = cur
@@ -72,21 +81,30 @@ fun A11yScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        onRegisterRefresh {
-            if (busyComponent == null) {
-                scope.launch { reload() }
+    ServiceRefresh(
+        active = active,
+        setting = android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        writing = busyComponent != null,
+        onRegisterRefresh = onRegisterRefresh,
+        reload = { reload() },
+        refreshConnections = {
+            connected = try {
+                DeviceStore.connectedA11y(context)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null // Connection details are optional. Keep the permission state usable.
             }
-        }
-        reload()
-    }
+        },
+    )
 
-    LaunchedEffect(entries.size, groupedEnabled.size) {
-        onSubtitleChange("共 ${entries.size} 个服务 · 已开启 ${groupedEnabled.size} 个")
+    LaunchedEffect(entries.size, groupedEnabled, connected) {
+        val live = connected?.let { " · 已连接 " + groupedEnabled.intersect(it).size }
+        onSubtitleChange("共 " + entries.size + " 个服务 · 已开启 " + groupedEnabled.size + live.orEmpty())
     }
 
     fun toggle(entry: ServiceEntry, turnOn: Boolean) {
         if (busyComponent != null || refreshing) return
+        writeError = null
         val previous = enabled
         val component = norm(entry.component)
         busyComponent = entry.component
@@ -96,14 +114,15 @@ fun A11yScreen(
             try {
                 val result = ShellGateway.call { it.setA11yEnabled(entry.component, turnOn) }
                 enabled = result.split(':').filter { it.isNotBlank() }.map(::norm).toSet()
-                error = null
+                    .intersect(entries.map { it.component }.toSet())
                 // Keep this switch composed while its spring settles, then regroup.
                 delay((350L - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0L))
                 groupedEnabled = enabled
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 enabled = previous
-                error = e.message ?: e.toString()
+                val action = if (turnOn) "开启" else "关闭"
+                writeError = "上次$action「" + entry.label + "」失败：" + (e.message ?: e.toString())
             } finally {
                 busyComponent = null
             }
@@ -126,7 +145,7 @@ fun A11yScreen(
     ) {
         item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
 
-        error?.let {
+        (error ?: writeError)?.let {
             item(key = "error", contentType = "error") {
                 Card(
                     modifier = Modifier
@@ -134,8 +153,9 @@ fun A11yScreen(
                         .padding(bottom = 12.dp),
                 ) {
                     BasicComponent(
-                        title = "操作错误",
+                        title = if (error != null) "读取失败" else "上次操作失败（点击关闭）",
                         summary = it,
+                        onClick = if (error == null) ({ writeError = null }) else null,
                     )
                 }
             }
@@ -157,6 +177,7 @@ fun A11yScreen(
                     ServiceRow(
                         entry = entry,
                         checked = entry.component in enabled,
+                        connected = connected,
                         busy = busyComponent != null || refreshing,
                         onToggle = { t -> toggle(entry, t) },
                     )
@@ -190,6 +211,7 @@ fun A11yScreen(
                     ServiceRow(
                         entry = entry,
                         checked = entry.component in enabled,
+                        connected = connected,
                         busy = busyComponent != null || refreshing,
                         onToggle = { t -> toggle(entry, t) },
                     )
@@ -203,12 +225,13 @@ fun A11yScreen(
 private fun ServiceRow(
     entry: ServiceEntry,
     checked: Boolean,
+    connected: Set<String>?,
     busy: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
     BasicComponent(
         title = entry.label,
-        summary = entry.summary,
+        summary = entry.statusSummary(checked, connected),
         enabled = !busy,
         onClick = { onToggle(!checked) },
         startAction = { AppIcon(packageName = entry.packageName) },
