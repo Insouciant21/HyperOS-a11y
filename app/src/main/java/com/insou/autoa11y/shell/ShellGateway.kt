@@ -42,7 +42,7 @@ object ShellGateway {
             ComponentName(appContext.packageName, ShellService::class.java.name)
         )
             .tag("a11y_shell")
-            .version(7)
+            .version(8)
             .processNameSuffix("shell")
     }
 

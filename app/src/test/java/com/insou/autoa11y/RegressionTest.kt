@@ -1,5 +1,6 @@
 package com.insou.autoa11y
 
+import com.insou.autoa11y.data.confirmedInstallGrants
 import com.insou.autoa11y.installer.ApkAnalyzer
 import com.insou.autoa11y.installer.ApkKind
 import com.insou.autoa11y.shell.checkedOutput
@@ -15,6 +16,27 @@ import org.junit.rules.TemporaryFolder
 
 class RegressionTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun installGrantsRespectCurrentProfileAndIgnoreDuplicateRows() {
+        val queried = mutableListOf<String>()
+        val allowed = confirmedInstallGrants(
+            "app.first\napp.clone\napp.first\napp.otheruser\nNo operations.\n",
+            setOf("app.first", "app.clone"),
+        ) { pkg ->
+            queried += pkg
+            if (pkg == "app.first") "REQUEST_INSTALL_PACKAGES: allow; time=+1h"
+            else "No operations.\nDefault mode: default"
+        }
+        assertEquals(listOf("app.first", "app.clone"), queried)
+        assertEquals(setOf("app.first"), allowed)
+    }
+
+    @Test fun explicitUidModeOverridesPackageMode() {
+        val allowed = confirmedInstallGrants("com.example", setOf("com.example")) {
+            "Uid mode: REQUEST_INSTALL_PACKAGES: ignore\nREQUEST_INSTALL_PACKAGES: allow"
+        }
+        assertEquals(emptySet<String>(), allowed)
+    }
 
     @Test fun shellFailureIsNotAnEmptySuccess() {
         assertThrows(IllegalArgumentException::class.java) { checkedOutput(1, "") }

@@ -6,7 +6,7 @@
 
 - **无障碍**：全设备服务列表与开关（同一 UserService 实例内串行读-改-写 `enabled_accessibility_services`，绕过 MIUI/HyperOS 十秒盾与受限设置）
 - **安装**：SAF 选择 `.apk / .apks / .apkm / .xapk / .apk.1`，按内容识别格式（非扩展名）；单 APK 走 `pm install`，拆分包走 `install-create/write/commit` 多会话；xapk 的 OBB 自动解到 `Android/obb/<pkg>/`；加密 apkm 识别并提示不支持；五项安装选项（-r/-t/-d/-g/绕过低 targetSdk 拦截）
-- **安装权限**：未知应用安装权（`appops REQUEST_INSTALL_PACKAGES`，`query-op` 批量拉取状态）全设备列表开关，含本应用
+- **安装权限**：通过 PackageManager 枚举当前用户声明未知来源安装权限的应用，合并已授权应用。使用 AppOps 批量查询候选后按当前用户逐包核实，返回前台时刷新。
 - **通知权限**：通知使用权（`cmd notification allow_listener`）全设备列表开关
 - **HyperOS 4 玻璃界面**：全页共享根 `Scaffold`、`GlassTopAppBar`（大标题折叠、`GlassIconButton`）、`GlassNavigationBar`（悬浮液态玻璃胶囊导航栏）与单层 `LayerBackdrop`，搭配 `CardSegment` 列表虚拟化与异步位图图标缓存。
 - **开关动画**：滑块与颜色平滑过渡，权限写入在后台执行；无障碍服务在动画完成后重新分组，写入失败时回退状态。

@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 data class ServiceEntry(
@@ -21,36 +22,42 @@ data class AppEntry(val label: String, val packageName: String)
 
 object DeviceStore {
 
-    /**
-     * Apps that declare REQUEST_INSTALL_PACKAGES in their manifest.
-     * Avoid a bulk GET_PERMISSIONS transaction on devices with many packages.
-     */
-    suspend fun installRequesters(context: Context): List<AppEntry> =
-        withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            pm.getInstalledApplications(0).asSequence()
-                .mapNotNull { app ->
-                    runCatching {
-                        val pi = pm.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
-                        if (pi.requestedPermissions?.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES) == true) {
-                            AppEntry(pm.getApplicationLabel(app).toString(), app.packageName)
-                        } else null
-                    }.getOrNull()
-                }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
-                .toList()
-        }
+    // Keep only manifest decisions. Recheck changed packages and resolve current labels.
+    private data class Declaration(val updated: Long, val requestsInstall: Boolean)
+    @Volatile private var declarations = emptyMap<String, Declaration>()
 
-    /** Resolves display labels for package names (cheap, binder per call). */
-    suspend fun labelsFor(context: Context, packages: List<String>): Map<String, String> =
-        withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            packages.associateWith { pkg ->
-                runCatching {
-                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                }.getOrNull() ?: pkg
+    data class InstallPermissions(val apps: List<AppEntry>, val allowed: Set<String>)
+
+    suspend fun installPermissions(
+        context: Context,
+        readGrants: suspend (Set<String>) -> Set<String>,
+    ): InstallPermissions = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val previous = declarations
+        val next = mutableMapOf<String, Declaration>()
+        val apps = mutableListOf<AppEntry>()
+        // Bulk GET_PERMISSIONS can truncate on some ROMs. Query only uncached manifests.
+        val packages = pm.getInstalledPackages(0)
+        val allowed = readGrants(packages.mapTo(mutableSetOf()) { it.packageName })
+        for (pkg in packages) {
+            ensureActive()
+            val name = pkg.packageName
+            val info = pkg.applicationInfo ?: continue
+            val declaration = previous[name]?.takeIf { it.updated == pkg.lastUpdateTime } ?: try {
+                val permissions = pm.getPackageInfo(name, PackageManager.GET_PERMISSIONS).requestedPermissions
+                Declaration(pkg.lastUpdateTime, permissions?.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES) == true)
+            } catch (_: PackageManager.NameNotFoundException) {
+                continue // Removed during enumeration.
+            }
+            next[name] = declaration
+            if (declaration.requestsInstall || name in allowed) {
+                apps += AppEntry(pm.getApplicationLabel(info).toString(), name)
             }
         }
+        declarations = next
+        apps.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+        InstallPermissions(apps, allowed)
+    }
 
     suspend fun enabledA11y(context: Context): Set<String> =
         withContext(Dispatchers.IO) {
