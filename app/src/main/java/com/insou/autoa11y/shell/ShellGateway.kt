@@ -4,16 +4,18 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.DeadObjectException
 import android.os.IBinder
-import rikka.shizuku.Shizuku
-import rikka.shizuku.Shizuku.UserServiceArgs
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
+import kotlinx.coroutines.withTimeoutOrNull
+import rikka.shizuku.Shizuku
+import rikka.shizuku.Shizuku.UserServiceArgs
 
 sealed interface ShellState {
     data object Dead : ShellState          // Shizuku server not running
@@ -24,8 +26,13 @@ sealed interface ShellState {
 object ShellGateway {
 
     private lateinit var appContext: Context
+
+    @Volatile
     private var service: IShellService? = null
-    private var binding = false
+
+    @Volatile
+    private var pendingBind: CompletableDeferred<IShellService>? = null
+    private val bindMutex = Mutex()
 
     private val _state = MutableStateFlow<ShellState>(ShellState.Dead)
     val state: StateFlow<ShellState> = _state
@@ -35,7 +42,7 @@ object ShellGateway {
             ComponentName(appContext.packageName, ShellService::class.java.name)
         )
             .tag("a11y_shell")
-            .version(5)
+            .version(7)
             .processNameSuffix("shell")
     }
 
@@ -45,6 +52,8 @@ object ShellGateway {
         Shizuku.addBinderReceivedListener { refreshState() }
         Shizuku.addBinderDeadListener {
             service = null
+            pendingBind?.completeExceptionally(IllegalStateException("Shizuku 已停止"))
+            pendingBind = null
             _state.value = ShellState.Dead
         }
         Shizuku.addRequestPermissionResultListener { _, result ->
@@ -78,50 +87,74 @@ object ShellGateway {
     }
 
     private suspend fun awaitService(): IShellService {
-        service?.let { return it }
-        refreshState()
-        when (val s = _state.value) {
-            is ShellState.Dead -> error("Shizuku 未运行")
-            is ShellState.Unauthorized -> error("未获得 Shizuku 授权")
-            is ShellState.Ready -> Unit
-        }
-        if (!binding) {
-            binding = true
-            val conn = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                    service = IShellService.Stub.asInterface(binder)
-                    binding = false
-                }
+        service?.takeIf { it.asBinder().isBinderAlive }?.let { return it }
+        service = null
 
-                override fun onServiceDisconnected(name: ComponentName?) {
-                    service = null
+        val deferred = bindMutex.withLock {
+            service?.takeIf { it.asBinder().isBinderAlive }?.let { return it }
+            service = null
+            refreshState()
+            when (_state.value) {
+                is ShellState.Dead -> error("Shizuku 未运行")
+                is ShellState.Unauthorized -> error("未获得 Shizuku 授权")
+                is ShellState.Ready -> Unit
+            }
+            val current = pendingBind
+            if (current != null && !current.isCompleted) {
+                current
+            } else {
+                val next = CompletableDeferred<IShellService>()
+                pendingBind = next
+                val conn = object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                        val iface = IShellService.Stub.asInterface(binder)
+                        service = iface
+                        if (iface != null) {
+                            next.complete(iface)
+                        } else {
+                            next.completeExceptionally(IllegalStateException("UserService binder 为空"))
+                        }
+                        if (pendingBind === next) pendingBind = null
+                    }
+
+                    override fun onServiceDisconnected(name: ComponentName?) {
+                        service = null
+                        if (!next.isCompleted) {
+                            next.completeExceptionally(IllegalStateException("UserService 连接断开"))
+                        }
+                        if (pendingBind === next) pendingBind = null
+                    }
                 }
-            }
-            try {
-                Shizuku.bindUserService(userServiceArgs, conn)
-            } catch (e: Throwable) {
-                binding = false
-                throw e
+                try {
+                    Shizuku.bindUserService(userServiceArgs, conn)
+                } catch (e: Throwable) {
+                    if (pendingBind === next) pendingBind = null
+                    next.completeExceptionally(e)
+                    throw e
+                }
+                next
             }
         }
-        // Wait (max 8s) for the binder to arrive
-        val waited = withTimeoutOrNull(8000) {
-            while (service == null) kotlinx.coroutines.delay(50)
-            service
-        }
-        return waited ?: error("UserService 连接超时")
+
+        return withTimeoutOrNull(8000) { deferred.await() }
+            ?: run {
+                bindMutex.withLock {
+                    if (pendingBind === deferred) pendingBind = null
+                }
+                error("UserService 连接超时")
+            }
     }
 
     /** Binder calls can wait on shell commands; keep them off the UI thread. */
     suspend fun <T> call(block: (IShellService) -> T): T {
+        val bound = awaitService()
         return try {
-            val bound = awaitService()
             withContext(Dispatchers.IO) { block(bound) }
-        } catch (e: IllegalStateException) {
-            service = null
+        } catch (e: DeadObjectException) {
+            // A remote write may already have committed. Rebind on the next call only.
+            if (service === bound) service = null
             refreshState()
-            val bound = awaitService()
-            withContext(Dispatchers.IO) { block(bound) }
+            throw e
         }
     }
 }

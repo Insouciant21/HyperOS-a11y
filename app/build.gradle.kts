@@ -35,18 +35,22 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
-    implementation(libs.compose.icons.core)
     implementation(libs.activity.compose)
     implementation(libs.core.ktx)
     implementation(libs.lifecycle.viewmodel.compose)
 
     implementation(libs.miuix.ui)
     implementation(libs.miuix.blur)
-
-    implementation(libs.coil.compose)
+    implementation(libs.miuix.glass)
+    implementation(libs.miuix.material)
+    implementation(libs.miuix.glass.icons)
+    implementation(libs.miuix.preference)
+    implementation(libs.miuix.squircle)
 
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)

@@ -2,7 +2,6 @@ package com.insou.autoa11y.shell
 
 import android.os.ParcelFileDescriptor
 import java.io.File
-import java.io.FileInputStream
 import java.util.zip.ZipFile
 import kotlin.system.exitProcess
 
@@ -14,9 +13,8 @@ class ShellService : IShellService.Stub() {
 
     private fun sh(cmd: String): String {
         val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
-        val out = p.inputStream.bufferedReader().readText()
-        p.waitFor()
-        return out.trim()
+        val out = p.inputStream.bufferedReader().use { it.readText() }.trim()
+        return checkedOutput(p.waitFor(), out)
     }
 
     private fun quote(v: String) = "'" + v.replace("'", "'\\''") + "'"
@@ -29,25 +27,20 @@ class ShellService : IShellService.Stub() {
         if (flags and 16 != 0) append(" --bypass-low-target-sdk-block")
     }
 
+    @Synchronized
     override fun setA11yEnabled(component: String, enable: Boolean): String {
         val cur = sh("settings get secure enabled_accessibility_services")
-            .removePrefix("null").trim()
-        val list = cur.split(':').filter { it.isNotBlank() }.toMutableList()
-        if (enable) {
-            if (component !in list) list.add(component)
-        } else {
-            list.remove(component)
-        }
-        val value = list.joinToString(":")
-        sh("settings put secure enabled_accessibility_services ${quote(value)}")
-        sh("settings put secure accessibility_enabled ${if (list.isEmpty()) 0 else 1}")
+            .takeUnless { it == "null" }.orEmpty()
+        val value = updatedServices(cur, component, enable)
+        val en = if (value.isEmpty()) 0 else 1
+        sh("settings put secure enabled_accessibility_services ${quote(value)} && settings put secure accessibility_enabled $en")
         return value
     }
 
     override fun setNotificationListener(component: String, enable: Boolean): String {
         val sub = if (enable) "allow_listener" else "disallow_listener"
-        sh("cmd notification $sub ${quote(component)}")
-        return sh("settings get secure enabled_notification_listeners").removePrefix("null").trim()
+        return sh("cmd notification $sub ${quote(component)} >/dev/null && settings get secure enabled_notification_listeners")
+            .takeUnless { it == "null" }.orEmpty()
     }
 
     override fun installApk(apk: ParcelFileDescriptor?, flags: Int): String {
@@ -55,7 +48,7 @@ class ShellService : IShellService.Stub() {
         val tmp = tmpFile("apk")
         try {
             copyFd(apk, tmp)
-            return sh("pm install${flagOpts(flags)} ${quote(tmp.absolutePath)}")
+            return installResult(sh("pm install${flagOpts(flags)} ${quote(tmp.absolutePath)}"))
         } finally {
             tmp.delete()
         }
@@ -76,25 +69,29 @@ class ShellService : IShellService.Stub() {
                     .toList()
                 if (entries.isEmpty()) return "Error: no apk entries in bundle"
 
-                for (e in entries) {
-                    val out = File(dir, e.name.substringAfterLast('/'))
-                    zf.getInputStream(e).use { input -> out.outputStream().use { input.copyTo(it) } }
+                require(entries.distinctBy { it.name.substringAfterLast('/') }.size == entries.size) {
+                    "拆分包内有重名 APK"
                 }
 
                 val create = sh("pm install-create${flagOpts(flags)}")
-                val sessionId = Regex("\\d+").find(create)?.value
+                val sessionId = Regex("""\[(\d+)]""").find(installResult(create))?.groupValues?.get(1)
                     ?: return "Error: no session id from:\n$create"
 
-                for (e in entries) {
-                    val name = e.name.substringAfterLast('/')
-                    val out = File(dir, name)
-                    val write = sh("pm install-write -S ${out.length()} $sessionId ${quote(name)} ${quote(out.absolutePath)}")
-                    if (write.isNotBlank() && !write.contains("Success", ignoreCase = true)) {
-                        sh("pm install-abandon $sessionId")
-                        return "Error writing $name:\n$write"
+                val commit = try {
+                    // install-write consumes the file synchronously. Reuse one staging file.
+                    val out = File(dir, "part.apk")
+                    for (e in entries) {
+                        val name = e.name.substringAfterLast('/')
+                        zf.getInputStream(e).use { input ->
+                            out.outputStream().use { input.copyTo(it) }
+                        }
+                        installResult(sh("pm install-write -S ${out.length()} $sessionId ${quote(name)} ${quote(out.absolutePath)}"))
                     }
+                    installResult(sh("pm install-commit $sessionId"))
+                } catch (failure: Exception) {
+                    runCatching { sh("pm install-abandon $sessionId") }
+                    throw failure
                 }
-                val commit = sh("pm install-commit $sessionId").ifBlank { "Success (empty output)" }
 
                 // xapk: copy *.obb into /sdcard/Android/obb/<pkg>/
                 val obbEntries = zf.entries().asSequence()
@@ -133,18 +130,16 @@ class ShellService : IShellService.Stub() {
     }
 
     override fun setAppOps(pkg: String, op: String, mode: String): String {
-        sh("appops set ${quote(pkg)} ${quote(op)} ${quote(mode)}")
-        return sh("appops get ${quote(pkg)} ${quote(op)}")
+        return sh("appops set ${quote(pkg)} ${quote(op)} ${quote(mode)}")
     }
 
     private fun tmpFile(ext: String) =
         File("/data/local/tmp/a11ykit_install_${System.currentTimeMillis()}.$ext")
 
     private fun copyFd(pfd: ParcelFileDescriptor, target: File) {
-        FileInputStream(pfd.fileDescriptor).use { input ->
+        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
             target.outputStream().use { input.copyTo(it) }
         }
-        pfd.close()
     }
 
     override fun destroy() {

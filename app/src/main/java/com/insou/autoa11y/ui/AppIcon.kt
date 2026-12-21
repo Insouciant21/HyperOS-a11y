@@ -1,29 +1,53 @@
 package com.insou.autoa11y.ui
 
-import android.graphics.drawable.Drawable
 import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** Process-wide icon cache: getApplicationIcon is an IPC + drawable build. */
-private val iconCache = object : LruCache<String, Drawable>(128) {}
+/** Process-wide downsampled bitmap cache: offloads PackageManager IPC and drawable rasterization to IO. */
+private val iconCache = object : LruCache<String, ImageBitmap>(256) {}
 
-/** App icon resolved from PackageManager, null-safe for uninstalled packages. */
 @Composable
 fun AppIcon(packageName: String, size: Dp = 30.dp) {
     val context = LocalContext.current
-    val icon = remember(packageName) {
-        iconCache.get(packageName) ?: runCatching {
-            context.packageManager.getApplicationIcon(packageName)
-        }.getOrNull()?.also { iconCache.put(packageName, it) }
+    val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(1) }
+    val cacheKey = "$packageName@$px"
+    val cached = remember(cacheKey) { iconCache.get(cacheKey) }
+    val img = cached ?: key(cacheKey) {
+        val bitmap by produceState<ImageBitmap?>(initialValue = null) {
+            value = withContext(Dispatchers.IO) {
+                iconCache.get(cacheKey) ?: runCatching {
+                    context.packageManager.getApplicationIcon(packageName)
+                        .toBitmap(width = px, height = px)
+                        .asImageBitmap()
+                }.getOrNull()?.also { iconCache.put(cacheKey, it) }
+            }
+        }
+        bitmap
     }
-    if (icon != null) {
-        AsyncImage(model = icon, contentDescription = null, modifier = Modifier.size(size))
+    if (img != null) {
+        Image(
+            bitmap = img,
+            contentDescription = null,
+            modifier = Modifier.size(size),
+        )
+    } else {
+        Spacer(modifier = Modifier.size(size))
     }
 }
