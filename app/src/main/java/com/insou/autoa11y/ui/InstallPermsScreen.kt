@@ -133,8 +133,10 @@ fun InstallPermsScreen(
                 ShellGateway.call {
                     it.setAppOps(pkg, OP_INSTALL, if (turnOn) "allow" else "default")
                 }
-                cachedAllow = next
-                error = null
+                // Other apps' permissions may have changed since the last query.
+                // A failed readback must not roll back a successful write.
+                cachedAllow = null
+                reloadAllowSet()
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 allowSet = previous
