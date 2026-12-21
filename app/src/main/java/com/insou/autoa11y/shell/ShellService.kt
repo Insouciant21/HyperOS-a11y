@@ -117,20 +117,15 @@ class ShellService : IShellService.Stub() {
     }
 
     override fun getAppOps(pkg: String, op: String): String {
-        return sh("appops get ${quote(pkg)} ${quote(op)}")
+        return sh("cmd appops get --user current ${quote(pkg)} ${quote(op)}")
     }
 
     override fun queryAppOps(op: String, mode: String): String {
-        return sh("appops query-op ${quote(op)} ${quote(mode)}")
-    }
-
-    override fun queryInstallRequesters(): String {
-        val cmd = "dumpsys package packages | awk '/^  Package \\[/{pkg=\$2} /android\\.permission\\.REQUEST_INSTALL_PACKAGES/{print pkg}' | sort -u | tr -d '[]'"
-        return sh(cmd)
+        return sh("cmd appops query-op --user current ${quote(op)} ${quote(mode)}")
     }
 
     override fun setAppOps(pkg: String, op: String, mode: String): String {
-        return sh("appops set ${quote(pkg)} ${quote(op)} ${quote(mode)}")
+        return sh("cmd appops set --user current ${quote(pkg)} ${quote(op)} ${quote(mode)}")
     }
 
     private fun tmpFile(ext: String) =

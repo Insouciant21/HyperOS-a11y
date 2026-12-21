@@ -195,6 +195,7 @@ fun AppRoot() {
                     },
                     {
                         InstallPermsScreen(
+                            active = selected == 2,
                             contentPadding = contentPadding,
                             listState = listStates[2],
                             scrollBehavior = scrollBehaviors[2],
