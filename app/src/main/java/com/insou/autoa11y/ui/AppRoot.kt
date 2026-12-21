@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.computedStateOf
@@ -260,7 +261,7 @@ private fun Banner(title: String, summary: String, action: String, onClick: () -
     }
 }
 
-/** All pages stay composed; switching animates alpha/slide in draw phase. */
+/** Each tab owns a stable composition group, including before its first visit. */
 @Composable
 private fun KeepAlivePages(
     selected: Int,
@@ -268,44 +269,51 @@ private fun KeepAlivePages(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         pages.forEachIndexed { i, page ->
-            val isActive = i == selected
-            var visited by remember { mutableStateOf(false) }
-            if (isActive && !visited) SideEffect { visited = true }
-            val alpha by animateFloatAsState(
-                targetValue = if (isActive) 1f else 0f,
-                animationSpec = tween(220),
-                label = "alpha$i",
-            )
-            val slide by animateFloatAsState(
-                targetValue = if (isActive) 0f else ((i - selected).coerceIn(-1, 1)) * 0.25f,
-                animationSpec = tween(300, easing = EaseOut),
-                label = "slide$i",
-            )
-            if (!visited && !isActive) return@forEachIndexed
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(if (isActive) 1f else 0f)
-                    .graphicsLayer {
-                        this.alpha = alpha
-                        translationX = slide * size.width
-                    }
-                    .drawWithContent { if (alpha > 0.004f) drawContent() }
-                    // Inactive pages sit below the active one; consume stray
-                    // hits that fall through the active page's empty areas.
-                    .pointerInput(isActive) {
-                        if (!isActive) {
-                            awaitEachGesture {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        }
-                    },
-            ) {
-                page()
+            key(i) {
+                TabPage(i, selected, page)
             }
         }
+    }
+}
+
+@Composable
+private fun TabPage(i: Int, selected: Int, page: @Composable () -> Unit) {
+    val isActive = i == selected
+    var visited by remember { mutableStateOf(isActive) }
+    if (isActive && !visited) SideEffect { visited = true }
+    val alpha by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = tween(220),
+        label = "alpha$i",
+    )
+    val slide by animateFloatAsState(
+        targetValue = if (isActive) 0f else ((i - selected).coerceIn(-1, 1)) * 0.25f,
+        animationSpec = tween(300, easing = EaseOut),
+        label = "slide$i",
+    )
+    if (!visited && !isActive) return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(if (isActive) 1f else 0f)
+            .graphicsLayer {
+                this.alpha = alpha
+                translationX = slide * size.width
+            }
+            .drawWithContent { if (alpha > 0.004f) drawContent() }
+            // Inactive pages sit below the active one; consume stray
+            // hits that fall through the active page's empty areas.
+            .pointerInput(isActive) {
+                if (!isActive) {
+                    awaitEachGesture {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+            },
+    ) {
+        page()
     }
 }

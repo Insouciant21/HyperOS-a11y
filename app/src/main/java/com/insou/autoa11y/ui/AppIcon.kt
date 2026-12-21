@@ -23,6 +23,9 @@ import kotlinx.coroutines.withContext
 /** Process-wide downsampled bitmap cache: offloads PackageManager IPC and drawable rasterization to IO. */
 private val iconCache = object : LruCache<String, ImageBitmap>(256) {}
 
+// Bound PackageManager and raster work during the first list layout.
+private val iconDispatcher = Dispatchers.IO.limitedParallelism(2)
+
 @Composable
 fun AppIcon(packageName: String, size: Dp = 30.dp) {
     val context = LocalContext.current
@@ -31,10 +34,11 @@ fun AppIcon(packageName: String, size: Dp = 30.dp) {
     val cached = remember(cacheKey) { iconCache.get(cacheKey) }
     val img = cached ?: key(cacheKey) {
         val bitmap by produceState<ImageBitmap?>(initialValue = null) {
-            value = withContext(Dispatchers.IO) {
+            value = withContext(iconDispatcher) {
                 iconCache.get(cacheKey) ?: runCatching {
                     context.packageManager.getApplicationIcon(packageName)
                         .toBitmap(width = px, height = px)
+                        .also { it.prepareToDraw() }
                         .asImageBitmap()
                 }.getOrNull()?.also { iconCache.put(cacheKey, it) }
             }
