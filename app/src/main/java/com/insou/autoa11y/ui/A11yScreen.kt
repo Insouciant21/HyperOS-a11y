@@ -121,7 +121,8 @@ fun A11yScreen(
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 enabled = previous
-                writeError = e.message ?: e.toString()
+                val action = if (turnOn) "开启" else "关闭"
+                writeError = "上次$action「" + entry.label + "」失败：" + (e.message ?: e.toString())
             } finally {
                 busyComponent = null
             }
@@ -152,8 +153,9 @@ fun A11yScreen(
                         .padding(bottom = 12.dp),
                 ) {
                     BasicComponent(
-                        title = "操作错误",
+                        title = if (error != null) "读取失败" else "上次操作失败（点击关闭）",
                         summary = it,
+                        onClick = if (error == null) ({ writeError = null }) else null,
                     )
                 }
             }
