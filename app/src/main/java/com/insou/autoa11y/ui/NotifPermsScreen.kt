@@ -1,20 +1,21 @@
 package com.insou.autoa11y.ui
 
 import android.content.ComponentName
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.insou.autoa11y.data.DeviceStore
@@ -24,15 +25,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private fun norm(c: String): String =
     ComponentName.unflattenFromString(c)?.flattenToString() ?: c
 
 @Composable
-fun NotifPermsScreen() {
+fun NotifPermsScreen(
+    contentPadding: PaddingValues,
+    listState: LazyListState,
+    scrollBehavior: ScrollBehavior,
+    onSubtitleChange: (String) -> Unit,
+    onRegisterRefresh: (() -> Unit) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -41,13 +49,38 @@ fun NotifPermsScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var busyKey by remember { mutableStateOf<String?>(null) }
 
+    var refreshing by remember { mutableStateOf(false) }
+
+    suspend fun reload() {
+        if (busyKey != null || refreshing) return
+        refreshing = true
+        try {
+            listeners = DeviceStore.installedNotifListeners(context)
+            enabledListeners = DeviceStore.enabledNotifListeners(context).map(::norm).toSet()
+            error = null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            error = e.message ?: e.toString()
+        } finally {
+            refreshing = false
+        }
+    }
+
     LaunchedEffect(Unit) {
-        listeners = DeviceStore.installedNotifListeners(context)
-        enabledListeners = DeviceStore.enabledNotifListeners(context).map(::norm).toSet()
+        onRegisterRefresh {
+            if (busyKey == null) {
+                scope.launch { reload() }
+            }
+        }
+        reload()
+    }
+
+    LaunchedEffect(listeners.size) {
+        onSubtitleChange("通知使用权 · 共 ${listeners.size} 个服务")
     }
 
     fun toggleListener(entry: ServiceEntry, turnOn: Boolean) {
-        if (busyKey != null) return
+        if (busyKey != null || refreshing) return
         val previous = enabledListeners
         val component = norm(entry.component)
         busyKey = entry.component
@@ -67,45 +100,70 @@ fun NotifPermsScreen() {
         }
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .scrollEndHaptic()
+            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        overscrollEffect = null,
+        contentPadding = contentPadding,
+    ) {
+        item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
+
         error?.let {
-            item(key = "error") {
-                Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                    BasicComponent(content = { Text(text = "错误: $it") })
+            item(key = "error", contentType = "error") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(
+                        title = "操作错误",
+                        summary = it,
+                    )
                 }
             }
         }
 
-        item(key = "title") { SmallTitle(text = "通知使用权（${listeners.size}）") }
-        item(key = "listeners") {
-            Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                if (listeners.isEmpty()) {
-                    BasicComponent(content = { Text(text = "无已安装的监听服务") })
-                } else {
-                    listeners.forEach { entry ->
-                        key(entry.component) {
-                            val on = norm(entry.component) in enabledListeners
-                            BasicComponent(
-                                enabled = busyKey == null,
-                                onClick = { toggleListener(entry, !on) },
-                                startAction = { AppIcon(packageName = entry.packageName) },
-                                content = {
-                                    Text(text = entry.label)
-                                    Text(
-                                        text = entry.summary,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
-                                },
-                                endActions = {
-                                    StatusSwitch(checked = on, busy = busyKey != null)
-                                },
-                            )
-                        }
-                    }
+        item(key = "title", contentType = "section_title") {
+            SmallTitle(text = "通知使用权（${listeners.size}）")
+        }
+
+        if (listeners.isEmpty()) {
+            item(key = "empty", contentType = "status") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(title = "无已安装的监听服务")
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = listeners,
+                key = { _, entry -> entry.component },
+                contentType = { _, _ -> "notif_perm_row" },
+            ) { index, entry ->
+                val on = norm(entry.component) in enabledListeners
+                CardSegment(
+                    isFirst = index == 0,
+                    isLast = index == listeners.lastIndex,
+                ) {
+                    BasicComponent(
+                        title = entry.label,
+                        summary = entry.summary,
+                        enabled = busyKey == null && !refreshing,
+                        onClick = { toggleListener(entry, !on) },
+                        startAction = { AppIcon(packageName = entry.packageName) },
+                        endActions = {
+                            StatusSwitch(checked = on, busy = busyKey != null || refreshing)
+                        },
+                    )
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(GlassNavBottomPadding)) }
     }
 }

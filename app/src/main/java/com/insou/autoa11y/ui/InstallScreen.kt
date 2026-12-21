@@ -5,14 +5,12 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,23 +19,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.insou.autoa11y.installer.ApkAnalyzer
 import com.insou.autoa11y.installer.ApkKind
 import com.insou.autoa11y.installer.PkgInfo
 import com.insou.autoa11y.shell.ShellGateway
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Switch
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private data class Staged(
     val cacheFile: File,
@@ -48,7 +52,11 @@ private data class Staged(
 )
 
 @Composable
-fun InstallScreen() {
+fun InstallScreen(
+    contentPadding: PaddingValues,
+    listState: LazyListState,
+    scrollBehavior: ScrollBehavior,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -75,6 +83,7 @@ fun InstallScreen() {
                 val s = withContext(Dispatchers.IO) { analyze(context, uri) }
                 staged = s
             } catch (e: Throwable) {
+                if (e is CancellationException) throw e
                 result = "分析失败: ${e.message ?: e.toString()}"
             } finally {
                 analyzing = false
@@ -84,21 +93,23 @@ fun InstallScreen() {
 
     fun install() {
         val s = staged ?: return
+        if (installing) return
+        val options = flags()
         installing = true
         result = null
         scope.launch {
             try {
-                val output = withContext(Dispatchers.IO) {
-                    val pfd = ParcelFileDescriptor.open(s.cacheFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                    val out = if (s.kind == ApkKind.SPLIT_BUNDLE) {
-                        ShellGateway.call { it.installSplits(pfd, s.info?.packageName.orEmpty(), flags()) }
-                    } else {
-                        ShellGateway.call { it.installApk(pfd, flags()) }
+                result = ShellGateway.call { service ->
+                    ParcelFileDescriptor.open(s.cacheFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                        if (s.kind == ApkKind.SPLIT_BUNDLE) {
+                            service.installSplits(fd, s.info?.packageName.orEmpty(), options)
+                        } else {
+                            service.installApk(fd, options)
+                        }
                     }
-                    out.ifBlank { "Success" }
                 }
-                result = output
             } catch (e: Throwable) {
+                if (e is CancellationException) throw e
                 result = "失败: ${e.message ?: e.toString()}"
             } finally {
                 installing = false
@@ -110,39 +121,44 @@ fun InstallScreen() {
         if (uri != null) stage(uri)
     }
 
-    val scrollState = rememberScrollState()
     LaunchedEffect(result) {
         if (result != null) {
-            kotlinx.coroutines.delay(250)
-            scrollState.animateScrollTo(scrollState.maxValue)
+            delay(250)
+            val lastIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(lastIndex)
         }
     }
 
-    Column(
+    LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState),
+            .scrollEndHaptic()
+            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        overscrollEffect = null,
+        contentPadding = contentPadding,
     ) {
-        SmallTitle(text = "文件")
+        item(key = "shizuku_banner") { ShizukuBanner() }
 
-        Card(modifier = Modifier.padding(vertical = 4.dp)) {
-            BasicComponent(
-                onClick = { if (!analyzing && !installing) picker.launch(arrayOf("*/*")) },
-                enabled = !analyzing && !installing,
-                content = {
-                    Text(
-                        text = when {
-                            analyzing -> "正在分析…"
-                            staged != null -> "重新选择文件"
-                            else -> "选择 .apk / .apks / .apkm / .apk.1"
-                        },
-                    )
-                    Text(
-                        text = "内容自动识别格式，经 Shizuku 以 shell 权限静默安装",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                },
-            )
+        item(key = "file_title") { SmallTitle(text = "文件") }
+        item(key = "file_picker") {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                ArrowPreference(
+                    title = when {
+                        analyzing -> "正在分析…"
+                        staged != null -> "重新选择文件"
+                        else -> "选择 .apk / .apks / .apkm / .xapk / .apk.1"
+                    },
+                    summary = "内容自动识别格式，经 Shizuku 以 shell 权限静默安装",
+                    onClick = { if (!analyzing && !installing) picker.launch(arrayOf("*/*")) },
+                    enabled = !analyzing && !installing,
+                )
+            }
         }
 
         staged?.let { s ->
@@ -156,67 +172,106 @@ fun InstallScreen() {
                 s.kind == ApkKind.ENCRYPTED -> "加密 apkm（暂不支持）"
                 else -> "未知格式"
             }
-            Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                BasicComponent(
-                    content = {
-                        Text(text = s.displayName)
-                        Text(
-                            text = "$kindLabel · ${s.sizeBytes / 1024 / 1024} MB",
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    },
-                )
-            }
-
-            s.info?.let { info ->
-                SmallTitle(text = "应用信息")
-                Card(modifier = Modifier.padding(vertical = 4.dp)) {
+            item(key = "staged_summary") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
                     BasicComponent(
-                        content = {
-                            Text(text = "${info.appName}  ${info.versionName ?: ""} (${info.versionCode})")
-                            Text(
-                                text = info.packageName +
-                                    if (info.splits.isNotEmpty()) " · ${info.splits.joinToString(", ") { it.removePrefix("split_") }}" else "",
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        },
+                        title = s.displayName,
+                        summary = "$kindLabel · ${s.sizeBytes / 1024 / 1024} MB",
                     )
                 }
             }
 
-            SmallTitle(text = "安装选项")
-            Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                OptionRow("替换已安装应用 (-r)", optReplace) { optReplace = it }
-                OptionRow("允许测试包 (-t)", optTest) { optTest = it }
-                OptionRow("允许降级 (-d)", optDowngrade) { optDowngrade = it }
-                OptionRow("授予全部运行时权限 (-g)", optGrant) { optGrant = it }
-                OptionRow("绕过低 targetSdk 拦截", optBypass) { optBypass = it }
+            s.info?.let { info ->
+                item(key = "app_info_title") { SmallTitle(text = "应用信息") }
+                item(key = "app_info_card") {
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        BasicComponent(
+                            title = "${info.appName}  ${info.versionName ?: ""} (${info.versionCode})",
+                            summary = info.packageName +
+                                if (info.splits.isNotEmpty()) {
+                                    " · ${info.splits.joinToString(", ") { it.removePrefix("split_") }}"
+                                } else {
+                                    ""
+                                },
+                        )
+                    }
+                }
             }
 
-            Button(
-                onClick = { install() },
-                enabled = !installing && s.kind != ApkKind.UNKNOWN && s.kind != ApkKind.ENCRYPTED,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-            ) {
-                Text(text = if (installing) "安装中…" else "开始静默安装")
+            item(key = "options_title") { SmallTitle(text = "安装选项") }
+            item(key = "options_card") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    SwitchPreference(
+                        title = "替换已安装应用 (-r)",
+                        checked = optReplace,
+                        onCheckedChange = { optReplace = it },
+                    )
+                    SwitchPreference(
+                        title = "允许测试包 (-t)",
+                        checked = optTest,
+                        onCheckedChange = { optTest = it },
+                    )
+                    SwitchPreference(
+                        title = "允许降级 (-d)",
+                        checked = optDowngrade,
+                        onCheckedChange = { optDowngrade = it },
+                    )
+                    SwitchPreference(
+                        title = "授予全部运行时权限 (-g)",
+                        checked = optGrant,
+                        onCheckedChange = { optGrant = it },
+                    )
+                    SwitchPreference(
+                        title = "绕过低 targetSdk 拦截",
+                        checked = optBypass,
+                        onCheckedChange = { optBypass = it },
+                    )
+                }
+            }
+
+            item(key = "install_button") {
+                TextButton(
+                    text = if (installing) "安装中…" else "开始静默安装",
+                    onClick = { install() },
+                    enabled = !installing && s.kind != ApkKind.UNKNOWN && s.kind != ApkKind.ENCRYPTED,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
             }
         }
 
         result?.let {
-            SmallTitle(text = "结果")
-            Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                BasicComponent(content = { Text(text = it) })
+            item(key = "result_title") { SmallTitle(text = "结果") }
+            item(key = "result_card") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(title = it)
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(GlassNavBottomPadding))
     }
 }
 
 private fun analyze(context: Context, uri: Uri): Staged {
     val cacheDir = File(context.cacheDir, "install").apply { mkdirs() }
+    cacheDir.listFiles()?.forEach { it.delete() }
     val cacheFile = File(cacheDir, "staged_${System.currentTimeMillis()}")
     context.contentResolver.openInputStream(uri)!!.use { input ->
         cacheFile.outputStream().use { input.copyTo(it) }
@@ -225,12 +280,4 @@ private fun analyze(context: Context, uri: Uri): Staged {
     val info = if (kind == ApkKind.UNKNOWN) null else ApkAnalyzer.parse(context, cacheFile, kind)
     val display = uri.lastPathSegment?.substringAfterLast('/') ?: uri.toString()
     return Staged(cacheFile, display, cacheFile.length(), kind, info)
-}
-
-@Composable
-private fun OptionRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    BasicComponent(
-        content = { Text(text = label) },
-        endActions = { Switch(checked = checked, onCheckedChange = onChange) },
-    )
 }

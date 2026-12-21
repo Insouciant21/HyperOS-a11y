@@ -2,50 +2,47 @@ package com.insou.autoa11y.ui
 
 import android.content.ComponentName
 import android.os.SystemClock
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.insou.autoa11y.data.DeviceStore
 import com.insou.autoa11y.data.ServiceEntry
-import com.insou.autoa11y.shell.A11yWatchdog
+import com.insou.autoa11y.shell.ShellGateway
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Switch
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private fun norm(c: String): String =
     ComponentName.unflattenFromString(c)?.flattenToString() ?: c
 
 @Composable
-fun A11yScreen() {
+fun A11yScreen(
+    contentPadding: PaddingValues,
+    listState: LazyListState,
+    scrollBehavior: ScrollBehavior,
+    onSubtitleChange: (String) -> Unit,
+    onRegisterRefresh: (() -> Unit) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -55,17 +52,40 @@ fun A11yScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var busyComponent by remember { mutableStateOf<String?>(null) }
 
-    fun reload() {
-        if (busyComponent != null) return
-        entries = DeviceStore.installedA11y(context)
-        enabled = DeviceStore.enabledA11y(context).map(::norm).toSet()
-        groupedEnabled = enabled
+    var refreshing by remember { mutableStateOf(false) }
+
+    suspend fun reload() {
+        if (busyComponent != null || refreshing) return
+        refreshing = true
+        try {
+            entries = DeviceStore.installedA11y(context)
+            val cur = DeviceStore.enabledA11y(context).map(::norm).toSet()
+            enabled = cur
+            groupedEnabled = cur
+            error = null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            error = e.message ?: e.toString()
+        } finally {
+            refreshing = false
+        }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(Unit) {
+        onRegisterRefresh {
+            if (busyComponent == null) {
+                scope.launch { reload() }
+            }
+        }
+        reload()
+    }
+
+    LaunchedEffect(entries.size, groupedEnabled.size) {
+        onSubtitleChange("共 ${entries.size} 个服务 · 已开启 ${groupedEnabled.size} 个")
+    }
 
     fun toggle(entry: ServiceEntry, turnOn: Boolean) {
-        if (busyComponent != null) return
+        if (busyComponent != null || refreshing) return
         val previous = enabled
         val component = norm(entry.component)
         busyComponent = entry.component
@@ -73,7 +93,7 @@ fun A11yScreen() {
         val started = SystemClock.uptimeMillis()
         scope.launch {
             try {
-                val result = A11yWatchdog.setEnabledByUser(entry.component, turnOn)
+                val result = ShellGateway.call { it.setA11yEnabled(entry.component, turnOn) }
                 enabled = result.split(':').filter { it.isNotBlank() }.map(::norm).toSet()
                 error = null
                 // Keep this switch composed while its spring settles, then regroup.
@@ -89,88 +109,91 @@ fun A11yScreen() {
         }
     }
 
-    val watchdogOn by A11yWatchdog.watch.collectAsState()
-    val watchdogLog by A11yWatchdog.log.collectAsState()
-    val watchdogEnabled by A11yWatchdog.masterState.collectAsState()
+    val (on, off) = remember(entries, groupedEnabled) {
+        entries.partition { norm(it.component) in groupedEnabled }
+    }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Card(modifier = Modifier.padding(vertical = 4.dp)) {
-            BasicComponent(
-                content = {
-                    Text(text = "自愈保护")
-                    Text(
-                        text = (watchdogLog.lastOrNull() ?: "开启的服务被系统关闭后自动恢复")
-                            .let { "保护 ${watchdogOn.size} 个 · $it" },
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                },
-                endActions = {
-                    Switch(
-                        checked = watchdogEnabled,
-                        onCheckedChange = { A11yWatchdog.master = it },
-                    )
-                },
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "共 ${entries.size} 个服务",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Icon(
-                imageVector = Icons.Filled.Refresh,
-                contentDescription = "刷新",
-                modifier = Modifier.clickable { reload() },
-            )
-        }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .scrollEndHaptic()
+            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        overscrollEffect = null,
+        contentPadding = contentPadding,
+    ) {
+        item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
 
         error?.let {
-            Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                BasicComponent(content = { Text(text = "错误: $it") })
+            item(key = "error", contentType = "error") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(
+                        title = "操作错误",
+                        summary = it,
+                    )
+                }
             }
         }
 
-        val (on, off) = entries.partition { norm(it.component) in groupedEnabled }
+        if (on.isNotEmpty()) {
+            item(key = "on_title", contentType = "section_title") {
+                SmallTitle(text = "已开启（${on.size}）")
+            }
+            itemsIndexed(
+                items = on,
+                key = { _, entry -> "on:${entry.component}" },
+                contentType = { _, _ -> "service_row" },
+            ) { index, entry ->
+                CardSegment(
+                    isFirst = index == 0,
+                    isLast = index == on.lastIndex,
+                ) {
+                    ServiceRow(
+                        entry = entry,
+                        checked = norm(entry.component) in enabled,
+                        busy = busyComponent != null || refreshing,
+                        onToggle = { t -> toggle(entry, t) },
+                    )
+                }
+            }
+        }
 
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            if (on.isNotEmpty()) {
-                item { SmallTitle(text = "已开启（${on.size}）") }
-                item {
-                    Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                        on.forEach { entry ->
-                            key(entry.component) {
-                                ServiceRow(
-                                    entry, norm(entry.component) in enabled, busyComponent != null,
-                                ) { t -> toggle(entry, t) }
-                            }
-                        }
-                    }
+        item(key = "off_title", contentType = "section_title") {
+            SmallTitle(text = "未开启（${off.size}）")
+        }
+        if (off.isEmpty()) {
+            item(key = "off_empty", contentType = "empty") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(title = "无")
                 }
             }
-            item { SmallTitle(text = "未开启（${off.size}）") }
-            item {
-                Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                    if (off.isEmpty()) {
-                        BasicComponent(content = { Text(text = "无") })
-                    } else {
-                        off.forEach { entry ->
-                            key(entry.component) {
-                                ServiceRow(
-                                    entry, norm(entry.component) in enabled, busyComponent != null,
-                                ) { t -> toggle(entry, t) }
-                            }
-                        }
-                    }
+        } else {
+            itemsIndexed(
+                items = off,
+                key = { _, entry -> "off:${entry.component}" },
+                contentType = { _, _ -> "service_row" },
+            ) { index, entry ->
+                CardSegment(
+                    isFirst = index == 0,
+                    isLast = index == off.lastIndex,
+                ) {
+                    ServiceRow(
+                        entry = entry,
+                        checked = norm(entry.component) in enabled,
+                        busy = busyComponent != null || refreshing,
+                        onToggle = { t -> toggle(entry, t) },
+                    )
                 }
             }
-            item { Spacer(modifier = Modifier.height(GlassNavBottomPadding)) }
         }
     }
 }
@@ -183,16 +206,11 @@ private fun ServiceRow(
     onToggle: (Boolean) -> Unit,
 ) {
     BasicComponent(
+        title = entry.label,
+        summary = entry.summary,
         enabled = !busy,
         onClick = { onToggle(!checked) },
         startAction = { AppIcon(packageName = entry.packageName) },
-        content = {
-            Text(text = entry.label)
-            Text(
-                text = entry.summary,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        },
         endActions = {
             // Display-only: the whole row is the single toggle target, so a tap
             // on the switch area cannot double-fire onClick + onCheckedChange.

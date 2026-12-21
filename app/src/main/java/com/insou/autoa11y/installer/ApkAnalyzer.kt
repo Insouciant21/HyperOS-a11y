@@ -22,15 +22,11 @@ object ApkAnalyzer {
         if (!file.exists() || file.length() < 4) return ApkKind.UNKNOWN
         return try {
             ZipFile(file).use { zf ->
-                val names = zf.entries().asSequence()
-                    .filter { !it.isDirectory }
-                    .map { it.name.substringAfterLast('/') }
-                    .toList()
+                // An APK may itself contain APK assets or signing metadata.
                 when {
-                    // APKMirror marker present in (encrypted) .apkm bundles
-                    names.any { it == "stamp-cert-signed" } -> ApkKind.ENCRYPTED
-                    names.any { it.endsWith(".apk") } -> ApkKind.SPLIT_BUNDLE
-                    names.any { it == "AndroidManifest.xml" } -> ApkKind.SINGLE_APK
+                    zf.getEntry("AndroidManifest.xml") != null -> ApkKind.SINGLE_APK
+                    zf.entries().asSequence().any { it.name.substringAfterLast('/') == "stamp-cert-signed" } -> ApkKind.ENCRYPTED
+                    zf.entries().asSequence().any { it.name.endsWith(".apk") } -> ApkKind.SPLIT_BUNDLE
                     else -> ApkKind.UNKNOWN
                 }
             }
@@ -51,22 +47,27 @@ object ApkAnalyzer {
             ApkKind.SINGLE_APK -> parseApk(context, file, emptyList(), 0)
             ApkKind.SPLIT_BUNDLE -> {
                 ZipFile(file).use { zf ->
-                    val names = zf.entries().asSequence()
+                    val entries = zf.entries().asSequence()
                         .filter { !it.isDirectory }
-                        .map { it.name.substringAfterLast('/') }
                         .toList()
-                    val apks = names.filter { it.endsWith(".apk") }.sorted()
-                    val obbCount = names.count { it.endsWith(".obb") }
-                    val baseName = apks.firstOrNull { it == "base.apk" }
-                        ?: apks.firstOrNull { !isConfigSplit(it) }
-                        ?: apks.firstOrNull()
+                    val apkEntries = entries
+                        .filter { it.name.substringAfterLast('/').endsWith(".apk") }
+                        .sortedBy { it.name.substringAfterLast('/') }
+                    val apks = apkEntries.map { it.name.substringAfterLast('/') }
+                    val obbCount = entries.count { it.name.substringAfterLast('/').endsWith(".obb") }
+                    val baseEntry = apkEntries.firstOrNull { it.name.substringAfterLast('/') == "base.apk" }
+                        ?: apkEntries.firstOrNull { !isConfigSplit(it.name.substringAfterLast('/')) }
+                        ?: apkEntries.firstOrNull()
                         ?: return null
                     val baseFile = File(file.parentFile, "parse_base.apk")
-                    zf.getInputStream(zf.getEntry(names.first { it.substringAfterLast('/') == baseName }))
-                        .use { input -> baseFile.outputStream().use { input.copyTo(it) } }
-                    val info = parseApk(context, baseFile, apks, obbCount)
-                    baseFile.delete()
-                    info
+                    try {
+                        zf.getInputStream(baseEntry).use { input ->
+                            baseFile.outputStream().use { input.copyTo(it) }
+                        }
+                        parseApk(context, baseFile, apks, obbCount)
+                    } finally {
+                        baseFile.delete()
+                    }
                 }
             }
 

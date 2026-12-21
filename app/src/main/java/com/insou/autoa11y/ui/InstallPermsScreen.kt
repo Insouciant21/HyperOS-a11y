@@ -1,48 +1,56 @@
 package com.insou.autoa11y.ui
 
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.insou.autoa11y.data.AppEntry
 import com.insou.autoa11y.data.DeviceStore
 import com.insou.autoa11y.shell.ShellGateway
+import com.insou.autoa11y.shell.ShellState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private const val OP_INSTALL = "REQUEST_INSTALL_PACKAGES"
 
-/** Process-wide cache so re-entering the tab shows the list instantly
- *  (tab content is disposed on switch; the loader would otherwise re-run
- *  hundreds of binder calls on every visit). */
+/** Process-wide cache so re-entering the tab shows the list instantly. */
 private var cachedApps: List<AppEntry>? = null
 private var cachedAllow: Set<String>? = null
 
 @Composable
-fun InstallPermsScreen() {
+fun InstallPermsScreen(
+    contentPadding: PaddingValues,
+    listState: LazyListState,
+    scrollBehavior: ScrollBehavior,
+    onSubtitleChange: (String) -> Unit,
+    onRegisterRefresh: (() -> Unit) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var installApps by remember { mutableStateOf(cachedApps ?: emptyList()) }
     var allowSet by remember { mutableStateOf(cachedAllow) }
-    var loading = installApps.isEmpty()
+    var loading by remember { mutableStateOf(cachedApps == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busyKey by remember { mutableStateOf<String?>(null) }
 
@@ -53,7 +61,10 @@ fun InstallPermsScreen() {
 
     suspend fun reloadAllowSet() {
         allowSet = try {
-            readAllowSet().also { cachedAllow = it }
+            readAllowSet().also {
+                cachedAllow = it
+                error = null
+            }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             error = e.message ?: e.toString()
@@ -61,46 +72,71 @@ fun InstallPermsScreen() {
         }
     }
 
+    val shellState by ShellGateway.state.collectAsState()
+    val ready = shellState is ShellState.Ready
+    var refresh by remember { mutableStateOf(0) }
+
     LaunchedEffect(Unit) {
-        if (cachedApps != null) {
-            // Show cache immediately, refresh state (one fast shell call).
-            reloadAllowSet()
+        onRegisterRefresh {
+            if (busyKey == null && !loading) refresh++
+        }
+    }
+
+    LaunchedEffect(ready, refresh) {
+        if (!ready) {
+            allowSet = null
+            cachedAllow = null
+            loading = false
+            error = null
             return@LaunchedEffect
         }
-        // Cold load: shell dumpsys parse is primary (fast, complete, immune
-        // to MIUI package-visibility filtering); PM query is the fallback
-        // when Shizuku is unavailable.
-        val shellPkgs = try {
-            ShellGateway.call { it.queryInstallRequesters() }
-                .lineSequence().map { it.trim() }.filter { it.contains('.') }.toList()
-        } catch (e: Throwable) {
-            emptyList()
+        loading = true
+        try {
+            if (refresh > 0 || cachedApps == null) {
+                val shellPkgs = try {
+                    ShellGateway.call { it.queryInstallRequesters() }
+                        .lineSequence().map { it.trim() }.filter { it.contains('.') }.distinct().toList()
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    emptyList()
+                }
+                installApps = if (shellPkgs.isNotEmpty()) {
+                    val labels = DeviceStore.labelsFor(context, shellPkgs)
+                    shellPkgs.map { AppEntry(labels[it] ?: it, it) }
+                        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+                } else {
+                    DeviceStore.installRequesters(context)
+                }
+                cachedApps = installApps
+            }
+            reloadAllowSet()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            error = e.message ?: e.toString()
+        } finally {
+            loading = false
         }
-        if (shellPkgs.isNotEmpty()) {
-            val labels = DeviceStore.labelsFor(context, shellPkgs)
-            installApps = shellPkgs
-                .map { AppEntry(labels[it] ?: it, it) }
-                .sortedBy { it.label.lowercase() }
-                .also { cachedApps = it }
-        } else {
-            installApps = DeviceStore.installRequesters(context)
-                .also { cachedApps = it }
-        }
-        reloadAllowSet()
+    }
+
+    LaunchedEffect(installApps.size) {
+        onSubtitleChange("未知应用安装权 · 共 ${installApps.size} 个应用")
     }
 
     fun toggleInstallPerm(pkg: String, turnOn: Boolean) {
-        if (busyKey != null) return
+        if (busyKey != null || loading || !ready) return
         val previous = allowSet ?: return
+        val next = if (turnOn) previous + pkg else previous - pkg
         busyKey = pkg
-        allowSet = if (turnOn) previous + pkg else previous - pkg
+        allowSet = next
         scope.launch {
             try {
                 ShellGateway.call {
                     it.setAppOps(pkg, OP_INSTALL, if (turnOn) "allow" else "default")
                 }
-                allowSet = readAllowSet().also { cachedAllow = it }
-                error = null
+                // Other apps' permissions may have changed since the last query.
+                // A failed readback must not roll back a successful write.
+                cachedAllow = null
+                reloadAllowSet()
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 allowSet = previous
@@ -111,49 +147,92 @@ fun InstallPermsScreen() {
         }
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .scrollEndHaptic()
+            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        overscrollEffect = null,
+        contentPadding = contentPadding,
+    ) {
+        item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
+
         error?.let {
-            item(key = "error") {
-                Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                    BasicComponent(content = { Text(text = "错误: $it") })
+            item(key = "error", contentType = "error") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(
+                        title = "操作错误",
+                        summary = it,
+                    )
                 }
             }
         }
 
-        item(key = "title") { SmallTitle(text = "全设备（${installApps.size}）") }
-        item(key = "apps") {
-            Card(modifier = Modifier.padding(vertical = 4.dp)) {
-                val allow = allowSet
-                when {
-                    loading && installApps.isEmpty() ->
-                        BasicComponent(content = { Text(text = "读取中…") })
-                    installApps.isEmpty() ->
-                        BasicComponent(content = { Text(text = "无声明此权限的应用") })
-                    allow == null ->
-                        BasicComponent(content = { Text(text = "读取状态中…（需要 Shizuku）") })
-                    else -> installApps.forEach { app ->
-                        key(app.packageName) {
-                            BasicComponent(
-                                enabled = busyKey == null,
-                                onClick = { toggleInstallPerm(app.packageName, app.packageName !in allow) },
-                                startAction = { AppIcon(packageName = app.packageName) },
-                                content = {
-                                    Text(text = app.label)
-                                    Text(
-                                        text = app.packageName,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
-                                },
-                                endActions = {
-                                    StatusSwitch(checked = app.packageName in allow, busy = busyKey != null)
-                                },
-                            )
-                        }
-                    }
+        item(key = "title", contentType = "section_title") {
+            SmallTitle(text = "全设备（${installApps.size}）")
+        }
+
+        val allow = allowSet
+        when {
+            loading && installApps.isEmpty() -> item(key = "loading", contentType = "status") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(title = "读取中…")
+                }
+            }
+
+            !ready -> Unit
+
+            installApps.isEmpty() -> item(key = "empty", contentType = "status") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(title = "无声明此权限的应用")
+                }
+            }
+
+            allow == null -> item(key = "need_shizuku", contentType = "status") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(title = "读取状态中…（需要 Shizuku）")
+                }
+            }
+
+            else -> itemsIndexed(
+                items = installApps,
+                key = { _, app -> app.packageName },
+                contentType = { _, _ -> "install_perm_row" },
+            ) { index, app ->
+                CardSegment(
+                    isFirst = index == 0,
+                    isLast = index == installApps.lastIndex,
+                ) {
+                    BasicComponent(
+                        title = app.label,
+                        summary = app.packageName,
+                        enabled = ready && !loading && busyKey == null,
+                        onClick = { toggleInstallPerm(app.packageName, app.packageName !in allow) },
+                        startAction = { AppIcon(packageName = app.packageName) },
+                        endActions = {
+                            StatusSwitch(checked = app.packageName in allow, busy = busyKey != null)
+                        },
+                    )
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(GlassNavBottomPadding)) }
     }
 }

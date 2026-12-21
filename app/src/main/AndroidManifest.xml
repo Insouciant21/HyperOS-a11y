@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 工具型应用：需要枚举声明 REQUEST_INSTALL_PACKAGES 的应用 -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- queries 无法按声明的权限筛选应用。安装权限页需枚举无启动入口的应用并加载其标签和图标。 -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <queries>
         <intent>
