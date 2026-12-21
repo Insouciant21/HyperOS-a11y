@@ -58,8 +58,9 @@ fun A11yScreen(
         if (busyComponent != null || refreshing) return
         refreshing = true
         try {
-            entries = DeviceStore.installedA11y(context)
+            val installed = DeviceStore.installedA11y(context)
             val cur = DeviceStore.enabledA11y(context).map(::norm).toSet()
+            entries = installed
             enabled = cur
             groupedEnabled = cur
             error = null
@@ -110,7 +111,7 @@ fun A11yScreen(
     }
 
     val (on, off) = remember(entries, groupedEnabled) {
-        entries.partition { norm(it.component) in groupedEnabled }
+        entries.partition { it.component in groupedEnabled }
     }
 
     LazyColumn(
@@ -155,7 +156,7 @@ fun A11yScreen(
                 ) {
                     ServiceRow(
                         entry = entry,
-                        checked = norm(entry.component) in enabled,
+                        checked = entry.component in enabled,
                         busy = busyComponent != null || refreshing,
                         onToggle = { t -> toggle(entry, t) },
                     )
@@ -188,7 +189,7 @@ fun A11yScreen(
                 ) {
                     ServiceRow(
                         entry = entry,
-                        checked = norm(entry.component) in enabled,
+                        checked = entry.component in enabled,
                         busy = busyComponent != null || refreshing,
                         onToggle = { t -> toggle(entry, t) },
                     )
