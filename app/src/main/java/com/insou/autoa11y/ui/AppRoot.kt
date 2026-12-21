@@ -46,7 +46,8 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Install
+import top.yukonga.miuix.kmp.icon.glass.LockFill
+import top.yukonga.miuix.kmp.icon.glass.NotificationFill
 import top.yukonga.miuix.kmp.icon.glass.LockOutline
 import top.yukonga.miuix.kmp.icon.glass.NotificationOutline
 import top.yukonga.miuix.kmp.icon.glass.Refresh
@@ -65,15 +66,16 @@ private val TabMetas = listOf(
 
 @Composable
 fun AppRoot() {
-    val navItems = remember {
+    var selected by rememberSaveable { mutableIntStateOf(0) }
+    val navItems = remember(selected) {
+        val glass = MiuixIcons.Glass
         listOf(
-            GlassNavigationItem(icon = MiuixIcons.Glass.Talkback, label = "无障碍"),
-            GlassNavigationItem(icon = MiuixIcons.Glass.Install, label = "安装"),
-            GlassNavigationItem(icon = MiuixIcons.Glass.LockOutline, label = "安装权限"),
-            GlassNavigationItem(icon = MiuixIcons.Glass.NotificationOutline, label = "通知权限"),
+            GlassNavigationItem(icon = if (selected == 0) glass.Talkback else TalkbackOutline, label = TabMetas[0].title),
+            GlassNavigationItem(icon = if (selected == 1) InstallFill else InstallOutline, label = TabMetas[1].title),
+            GlassNavigationItem(icon = if (selected == 2) glass.LockFill else glass.LockOutline, label = TabMetas[2].title),
+            GlassNavigationItem(icon = if (selected == 3) glass.NotificationFill else glass.NotificationOutline, label = TabMetas[3].title),
         )
     }
-    var selected by rememberSaveable { mutableIntStateOf(0) }
 
     val surfaceColor = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop {
@@ -143,6 +145,8 @@ fun AppRoot() {
             GlassNavigationBar(
                 items = navItems,
                 selectedIndex = selected,
+                selectedColor = MiuixTheme.colorScheme.onSurface,
+                unselectedColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                 onSelect = { selected = it },
                 backdrop = backdrop,
                 modifier = Modifier
