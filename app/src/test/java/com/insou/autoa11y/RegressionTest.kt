@@ -1,5 +1,8 @@
 package com.insou.autoa11y
 
+import com.insou.autoa11y.data.ServiceEntry
+import com.insou.autoa11y.data.notificationConnections
+import com.insou.autoa11y.data.statusSummary
 import com.insou.autoa11y.data.confirmedInstallGrants
 import com.insou.autoa11y.installer.ApkAnalyzer
 import com.insou.autoa11y.installer.ApkKind
@@ -16,6 +19,25 @@ import org.junit.rules.TemporaryFolder
 
 class RegressionTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun liveListenersAreScopedToCurrentUserAndGlobalBindings() {
+        val dump = "0\n Live notification listeners (3):\n0 a/a.N\n999 b/b.N\n-1 c/c.N"
+        assertEquals(setOf("a/a.N", "c/c.N"), notificationConnections(dump))
+        assertEquals(emptySet<String>(), notificationConnections("0\nLive notification listeners (0):"))
+    }
+
+    @Test fun incompleteListenerDumpIsUnknown() {
+        assertEquals(null, notificationConnections("0\nLive notification listeners (2):\n0 a/a.N"))
+        assertEquals(null, notificationConnections("Permission denied"))
+    }
+
+    @Test fun connectionAndGrantAreIndependent() {
+        val entry = ServiceEntry("Test", "app/app.N", "app", "Test")
+        assertEquals("Test · 已开启 · 连接状态未知", entry.statusSummary(true, null))
+        assertEquals("Test · 已开启 · 未连接", entry.statusSummary(true, emptySet()))
+        assertEquals("Test · 已开启 · 已连接", entry.statusSummary(true, setOf(entry.component)))
+        assertEquals("Test · 已关闭", entry.statusSummary(false, setOf(entry.component)))
+    }
 
     @Test fun installGrantsRespectCurrentProfileAndIgnoreDuplicateRows() {
         val queried = mutableListOf<String>()

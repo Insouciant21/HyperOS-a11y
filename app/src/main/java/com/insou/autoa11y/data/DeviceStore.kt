@@ -1,5 +1,6 @@
 package com.insou.autoa11y.data
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -68,6 +69,15 @@ object DeviceStore {
                 ?: emptySet()
         }
 
+    suspend fun connectedA11y(context: Context): Set<String>? = withContext(Dispatchers.IO) {
+        val manager = context.getSystemService(AccessibilityManager::class.java) ?: return@withContext null
+        manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .mapTo(mutableSetOf()) { info ->
+                val service = info.resolveInfo.serviceInfo
+                ComponentName(service.packageName, service.name).flattenToString()
+            }
+    }
+
     suspend fun installedA11y(context: Context): List<ServiceEntry> =
         withContext(Dispatchers.IO) {
             val am = context.getSystemService(AccessibilityManager::class.java) ?: return@withContext emptyList()
@@ -100,6 +110,7 @@ object DeviceStore {
             val pm = context.packageManager
             val intent = Intent(NotificationListenerService.SERVICE_INTERFACE)
             pm.queryIntentServices(intent, 0)
+                .filter { it.serviceInfo.permission == android.Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE }
                 .map { ri ->
                     val si = ri.serviceInfo
                     ServiceEntry(

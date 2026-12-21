@@ -43,6 +43,14 @@ class ShellService : IShellService.Stub() {
             .takeUnless { it == "null" }.orEmpty()
     }
 
+    override fun notificationConnections(): String {
+        // Only pass the live-listener header and component/user fields across Binder.
+        return sh("am get-current-user && dumpsys notification | " +
+            "sed -n '/^ *Live notification listeners (/p; " +
+            " /^ *Live notification listeners (/,/^ *Snoozed notification listeners (/ " +
+            "s/^ *ComponentInfo[{]\\([^}]*\\)[}] (user \\([-0-9]*\\)):.*/\\2 \\1/p'")
+    }
+
     override fun installApk(apk: ParcelFileDescriptor?, flags: Int): String {
         if (apk == null) return "Error: null fd"
         val tmp = tmpFile("apk")
