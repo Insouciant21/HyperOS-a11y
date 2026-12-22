@@ -140,6 +140,7 @@ fun A11yScreen(
         isRefreshing = refreshing,
         onRefresh = { scope.launch { reload() } },
         state = pullRefreshState,
+        indicator = {},
         modifier = Modifier.fillMaxSize(),
     ) {
     LazyColumn(

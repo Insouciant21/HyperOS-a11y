@@ -130,6 +130,7 @@ fun InstallPermsScreen(
         isRefreshing = loading,
         onRefresh = { if (!loading && ready && busyKey == null) refresh++ },
         state = pullRefreshState,
+        indicator = {},
         modifier = Modifier.fillMaxSize(),
     ) {
     LazyColumn(
