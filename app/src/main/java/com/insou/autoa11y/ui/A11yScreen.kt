@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -133,6 +134,11 @@ fun A11yScreen(
         entries.partition { it.component in groupedEnabled }
     }
 
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = { scope.launch { reload() } },
+        modifier = Modifier.fillMaxSize(),
+    ) {
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -218,6 +224,7 @@ fun A11yScreen(
                 }
             }
         }
+    }
     }
 }
 

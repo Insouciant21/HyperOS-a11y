@@ -41,7 +41,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -50,7 +49,6 @@ import top.yukonga.miuix.kmp.icon.glass.LockFill
 import top.yukonga.miuix.kmp.icon.glass.NotificationFill
 import top.yukonga.miuix.kmp.icon.glass.LockOutline
 import top.yukonga.miuix.kmp.icon.glass.NotificationOutline
-import top.yukonga.miuix.kmp.icon.glass.Refresh
 import top.yukonga.miuix.kmp.icon.glass.Talkback
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -127,18 +125,6 @@ fun AppRoot() {
                 backdrop = backdrop,
                 progressiveBlur = false,
                 scrollBehavior = activeScrollBehavior,
-                actions = {
-                    if (selected != 1) {
-                        GlassIconButton(onClick = { refreshCallbacks[selected]?.invoke() }) {
-                            Icon(
-                                imageVector = MiuixIcons.Glass.Refresh,
-                                contentDescription = "刷新",
-                                modifier = Modifier.size(26.dp),
-                                tint = MiuixTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                },
             )
         },
         bottomBar = {
