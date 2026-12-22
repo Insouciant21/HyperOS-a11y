@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -47,6 +48,7 @@ fun InstallPermsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val pullRefreshState = rememberPullToRefreshState()
 
     var installApps by remember { mutableStateOf(emptyList<AppEntry>()) }
     var allowSet by remember { mutableStateOf<Set<String>?>(null) }
@@ -127,6 +129,7 @@ fun InstallPermsScreen(
     PullToRefreshBox(
         isRefreshing = loading,
         onRefresh = { if (!loading && ready && busyKey == null) refresh++ },
+        state = pullRefreshState,
         modifier = Modifier.fillMaxSize(),
     ) {
     LazyColumn(
@@ -217,5 +220,10 @@ fun InstallPermsScreen(
             }
         }
     }
+        MiuixRefreshIndicator(
+            state = pullRefreshState,
+            isRefreshing = loading,
+            topOffset = contentPadding.calculateTopPadding(),
+        )
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +49,7 @@ fun NotifPermsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val pullRefreshState = rememberPullToRefreshState()
 
     var listeners by remember { mutableStateOf<List<ServiceEntry>>(emptyList()) }
     var enabledListeners by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -125,6 +127,7 @@ fun NotifPermsScreen(
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = { scope.launch { reload() } },
+        state = pullRefreshState,
         modifier = Modifier.fillMaxSize(),
     ) {
     LazyColumn(
@@ -194,5 +197,10 @@ fun NotifPermsScreen(
             }
         }
     }
+        MiuixRefreshIndicator(
+            state = pullRefreshState,
+            isRefreshing = refreshing,
+            topOffset = contentPadding.calculateTopPadding(),
+        )
     }
 }
