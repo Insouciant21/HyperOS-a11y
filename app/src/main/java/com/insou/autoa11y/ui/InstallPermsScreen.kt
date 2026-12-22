@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -123,6 +124,11 @@ fun InstallPermsScreen(
         }
     }
 
+    PullToRefreshBox(
+        isRefreshing = loading,
+        onRefresh = { if (!loading && ready && busyKey == null) refresh++ },
+        modifier = Modifier.fillMaxSize(),
+    ) {
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -210,5 +216,6 @@ fun InstallPermsScreen(
                 }
             }
         }
+    }
     }
 }
