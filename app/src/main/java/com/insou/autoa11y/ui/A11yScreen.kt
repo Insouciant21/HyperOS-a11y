@@ -3,13 +3,9 @@ package com.insou.autoa11y.ui
 import android.content.ComponentName
 import android.os.SystemClock
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.insou.autoa11y.data.statusSummary
@@ -32,8 +27,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private fun norm(c: String): String =
     ComponentName.unflattenFromString(c)?.flattenToString() ?: c
@@ -45,11 +38,10 @@ fun A11yScreen(
     listState: LazyListState,
     scrollBehavior: ScrollBehavior,
     onSubtitleChange: (String) -> Unit,
-    onRegisterRefresh: (() -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pullRefreshState = rememberPullToRefreshState()
+    val pull = remember { PermissionRefresh() }
 
     var entries by remember { mutableStateOf<List<ServiceEntry>>(emptyList()) }
     var enabled by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -88,7 +80,7 @@ fun A11yScreen(
         active = active,
         setting = android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
         writing = busyComponent != null,
-        onRegisterRefresh = onRegisterRefresh,
+        pull = pull,
         reload = { reload() },
         refreshConnections = {
             connected = try {
@@ -136,22 +128,12 @@ fun A11yScreen(
         entries.partition { it.component in groupedEnabled }
     }
 
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = { scope.launch { reload() } },
-        state = pullRefreshState,
-        indicator = {},
-        modifier = Modifier.fillMaxSize(),
-    ) {
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollEndHaptic()
-            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        overscrollEffect = null,
+    PermissionList(
+        listState = listState,
         contentPadding = contentPadding,
+        scrollBehavior = scrollBehavior,
+        pull = pull,
+        canRefresh = active && busyComponent == null,
     ) {
         item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
 
@@ -228,12 +210,6 @@ fun A11yScreen(
                 }
             }
         }
-    }
-        MiuixRefreshIndicator(
-            state = pullRefreshState,
-            isRefreshing = refreshing,
-            topOffset = contentPadding.calculateTopPadding(),
-        )
     }
 }
 

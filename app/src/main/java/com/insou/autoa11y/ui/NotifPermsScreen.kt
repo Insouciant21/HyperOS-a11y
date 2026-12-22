@@ -2,13 +2,9 @@ package com.insou.autoa11y.ui
 
 import android.content.ComponentName
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,7 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.insou.autoa11y.data.notificationConnections
@@ -32,8 +27,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private fun norm(c: String): String =
     ComponentName.unflattenFromString(c)?.flattenToString() ?: c
@@ -45,11 +38,10 @@ fun NotifPermsScreen(
     listState: LazyListState,
     scrollBehavior: ScrollBehavior,
     onSubtitleChange: (String) -> Unit,
-    onRegisterRefresh: (() -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pullRefreshState = rememberPullToRefreshState()
+    val pull = remember { PermissionRefresh() }
 
     var listeners by remember { mutableStateOf<List<ServiceEntry>>(emptyList()) }
     var enabledListeners by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -81,7 +73,7 @@ fun NotifPermsScreen(
         active = active,
         setting = "enabled_notification_listeners",
         writing = busyKey != null,
-        onRegisterRefresh = onRegisterRefresh,
+        pull = pull,
         reload = { reload() },
         refreshConnections = {
             connected = try {
@@ -124,22 +116,12 @@ fun NotifPermsScreen(
         }
     }
 
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = { scope.launch { reload() } },
-        state = pullRefreshState,
-        indicator = {},
-        modifier = Modifier.fillMaxSize(),
-    ) {
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollEndHaptic()
-            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        overscrollEffect = null,
+    PermissionList(
+        listState = listState,
         contentPadding = contentPadding,
+        scrollBehavior = scrollBehavior,
+        pull = pull,
+        canRefresh = active && busyKey == null,
     ) {
         item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
 
@@ -197,11 +179,5 @@ fun NotifPermsScreen(
                 }
             }
         }
-    }
-        MiuixRefreshIndicator(
-            state = pullRefreshState,
-            isRefreshing = refreshing,
-            topOffset = contentPadding.calculateTopPadding(),
-        )
     }
 }

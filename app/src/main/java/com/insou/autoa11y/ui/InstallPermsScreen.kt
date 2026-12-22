@@ -1,13 +1,9 @@
 package com.insou.autoa11y.ui
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -17,7 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -34,8 +29,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
 fun InstallPermsScreen(
@@ -44,11 +37,10 @@ fun InstallPermsScreen(
     listState: LazyListState,
     scrollBehavior: ScrollBehavior,
     onSubtitleChange: (String) -> Unit,
-    onRegisterRefresh: (() -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pullRefreshState = rememberPullToRefreshState()
+    val pull = remember { PermissionRefresh() }
 
     var installApps by remember { mutableStateOf(emptyList<AppEntry>()) }
     var allowSet by remember { mutableStateOf<Set<String>?>(null) }
@@ -68,20 +60,19 @@ fun InstallPermsScreen(
     val ready = shellState is ShellState.Ready
     var refresh by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        onRegisterRefresh {
-            if (busyKey == null && !loading) refresh++
-        }
-    }
-
-    LaunchedEffect(shellState, visible, refresh) {
+    val pullRequest = pull.request
+    LaunchedEffect(shellState, visible, refresh, pullRequest) {
         if (!ready) {
+            pull.finish(pullRequest)
             allowSet = null
             loading = false
             error = null
             return@LaunchedEffect
         }
-        if (!visible || busyKey != null) return@LaunchedEffect
+        if (!visible || busyKey != null) {
+            pull.finish(pullRequest)
+            return@LaunchedEffect
+        }
         loading = true
         try {
             val (apps, allowed) = DeviceStore.installPermissions(context, ::readAllowSet)
@@ -92,6 +83,7 @@ fun InstallPermsScreen(
             if (e is CancellationException) throw e
             error = e.message ?: e.toString()
         } finally {
+            pull.finish(pullRequest)
             loading = false
         }
     }
@@ -126,22 +118,12 @@ fun InstallPermsScreen(
         }
     }
 
-    PullToRefreshBox(
-        isRefreshing = loading,
-        onRefresh = { if (!loading && ready && busyKey == null) refresh++ },
-        state = pullRefreshState,
-        indicator = {},
-        modifier = Modifier.fillMaxSize(),
-    ) {
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollEndHaptic()
-            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        overscrollEffect = null,
+    PermissionList(
+        listState = listState,
         contentPadding = contentPadding,
+        scrollBehavior = scrollBehavior,
+        pull = pull,
+        canRefresh = active && ready && busyKey == null,
     ) {
         item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
 
@@ -220,11 +202,5 @@ fun InstallPermsScreen(
                 }
             }
         }
-    }
-        MiuixRefreshIndicator(
-            state = pullRefreshState,
-            isRefreshing = loading,
-            topOffset = contentPadding.calculateTopPadding(),
-        )
     }
 }
