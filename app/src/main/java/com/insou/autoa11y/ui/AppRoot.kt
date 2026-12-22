@@ -91,7 +91,6 @@ fun AppRoot() {
             "通知使用权",
         )
     }
-    val refreshCallbacks = remember { arrayOfNulls<() -> Unit>(4) }
 
     val activeScrollBehavior = scrollBehaviors[selected]
     val activeListState = listStates[selected]
@@ -170,7 +169,6 @@ fun AppRoot() {
                             listState = listStates[0],
                             scrollBehavior = scrollBehaviors[0],
                             onSubtitleChange = { subtitles[0] = it },
-                            onRegisterRefresh = { refreshCallbacks[0] = it },
                         )
                     },
                     {
@@ -187,7 +185,6 @@ fun AppRoot() {
                             listState = listStates[2],
                             scrollBehavior = scrollBehaviors[2],
                             onSubtitleChange = { subtitles[2] = it },
-                            onRegisterRefresh = { refreshCallbacks[2] = it },
                         )
                     },
                     {
@@ -197,7 +194,6 @@ fun AppRoot() {
                             listState = listStates[3],
                             scrollBehavior = scrollBehaviors[3],
                             onSubtitleChange = { subtitles[3] = it },
-                            onRegisterRefresh = { refreshCallbacks[3] = it },
                         )
                     },
                 ),

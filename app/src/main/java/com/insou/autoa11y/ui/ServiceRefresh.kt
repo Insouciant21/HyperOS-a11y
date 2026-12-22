@@ -26,7 +26,7 @@ internal fun ServiceRefresh(
     active: Boolean,
     setting: String,
     writing: Boolean,
-    onRegisterRefresh: (() -> Unit) -> Unit,
+    pull: PermissionRefresh,
     reload: suspend () -> Unit,
     refreshConnections: suspend () -> Unit,
 ) {
@@ -36,7 +36,6 @@ internal fun ServiceRefresh(
     val shell by ShellGateway.state.collectAsState()
     val reloadMutex = remember { Mutex() }
     var revision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { onRegisterRefresh { revision++ } }
     DisposableEffect(visible, resolver, setting) {
         if (!visible) return@DisposableEffect onDispose { }
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -45,11 +44,19 @@ internal fun ServiceRefresh(
         resolver.registerContentObserver(Settings.Secure.getUriFor(setting), false, observer)
         onDispose { resolver.unregisterContentObserver(observer) }
     }
-    LaunchedEffect(visible, writing, revision, shell) {
-        if (!visible || writing) return@LaunchedEffect
+    val pullRequest = pull.request
+    LaunchedEffect(visible, writing, revision, shell, pullRequest) {
+        if (!visible || writing) {
+            pull.finish(pullRequest)
+            return@LaunchedEffect
+        }
         // Wait for the cancelled read to release its UI state before starting another.
-        reloadMutex.withLock { reload() }
-        refreshConnections()
+        try {
+            reloadMutex.withLock { reload() }
+            refreshConnections()
+        } finally {
+            pull.finish(pullRequest)
+        }
         // Binding can complete after the settings notification.
         delay(1500)
         refreshConnections()
