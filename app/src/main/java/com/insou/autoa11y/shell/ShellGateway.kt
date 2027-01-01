@@ -20,7 +20,7 @@ import rikka.shizuku.Shizuku.UserServiceArgs
 sealed interface ShellState {
     data object Dead : ShellState          // Shizuku server not running
     data object Unauthorized : ShellState  // running, permission not granted
-    data class Ready(val binder: IBinder) : ShellState
+    data object Ready : ShellState
 }
 
 object ShellGateway {
@@ -61,7 +61,7 @@ object ShellGateway {
         }
     }
 
-    fun refreshState() {
+    private fun refreshState() {
         val alive = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
         if (!alive) {
             service = null
@@ -75,7 +75,7 @@ object ShellGateway {
         _state.value = when {
             binder == null -> ShellState.Dead
             !granted -> ShellState.Unauthorized
-            else -> ShellState.Ready(binder)
+            else -> ShellState.Ready
         }
     }
 

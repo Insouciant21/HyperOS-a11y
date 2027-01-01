@@ -1,32 +1,29 @@
 package com.insou.autoa11y.ui
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.insou.autoa11y.data.OP_INSTALL
-import com.insou.autoa11y.data.confirmedInstallGrants
 import com.insou.autoa11y.data.AppEntry
 import com.insou.autoa11y.data.DeviceStore
+import com.insou.autoa11y.data.OP_INSTALL
+import com.insou.autoa11y.data.confirmedInstallGrants
 import com.insou.autoa11y.shell.ShellGateway
 import com.insou.autoa11y.shell.ShellState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
 
@@ -46,7 +43,7 @@ fun InstallPermsScreen(
     var allowSet by remember { mutableStateOf<Set<String>?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var busyKey by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
     suspend fun readAllowSet(installed: Set<String>): Set<String> = ShellGateway.call { service ->
         confirmedInstallGrants(service.queryAppOps(OP_INSTALL, "allow"), installed) { pkg ->
@@ -58,7 +55,7 @@ fun InstallPermsScreen(
     val visible = active && lifecycle == Lifecycle.State.RESUMED
     val shellState by ShellGateway.state.collectAsState()
     val ready = shellState is ShellState.Ready
-    var refresh by remember { mutableStateOf(0) }
+    var refresh by remember { mutableIntStateOf(0) }
 
     val pullRequest = pull.request
     LaunchedEffect(shellState, visible, refresh, pullRequest) {
@@ -69,7 +66,7 @@ fun InstallPermsScreen(
             error = null
             return@LaunchedEffect
         }
-        if (!visible || busyKey != null) {
+        if (!visible || busy) {
             pull.finish(pullRequest)
             return@LaunchedEffect
         }
@@ -95,11 +92,10 @@ fun InstallPermsScreen(
     }
 
     fun toggleInstallPerm(pkg: String, turnOn: Boolean) {
-        if (busyKey != null || loading || !ready) return
+        if (busy || loading || !ready) return
         val previous = allowSet ?: return
-        val next = if (turnOn) previous + pkg else previous - pkg
-        busyKey = pkg
-        allowSet = next
+        busy = true
+        allowSet = if (turnOn) previous + pkg else previous - pkg
         scope.launch {
             try {
                 ShellGateway.call {
@@ -113,7 +109,7 @@ fun InstallPermsScreen(
                 allowSet = previous
                 error = e.message ?: e.toString()
             } finally {
-                busyKey = null
+                busy = false
             }
         }
     }
@@ -123,23 +119,10 @@ fun InstallPermsScreen(
         contentPadding = contentPadding,
         scrollBehavior = scrollBehavior,
         pull = pull,
-        canRefresh = active && ready && busyKey == null,
+        canRefresh = active && ready && !busy,
     ) {
-        item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
-
         error?.let {
-            item(key = "error", contentType = "error") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    BasicComponent(
-                        title = "操作错误",
-                        summary = it,
-                    )
-                }
-            }
+            MessageItem(key = "error", title = "操作错误", summary = it, contentType = "error")
         }
 
         item(key = "title", contentType = "section_title") {
@@ -148,37 +131,16 @@ fun InstallPermsScreen(
 
         val allow = allowSet
         when {
-            loading && installApps.isEmpty() -> item(key = "loading", contentType = "status") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    BasicComponent(title = "读取中…")
-                }
-            }
+            loading && installApps.isEmpty() ->
+                MessageItem(key = "loading", title = "读取中…")
 
             !ready || (error != null && allow == null) -> Unit
 
-            installApps.isEmpty() -> item(key = "empty", contentType = "status") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    BasicComponent(title = "无声明此权限的应用")
-                }
-            }
+            installApps.isEmpty() ->
+                MessageItem(key = "empty", title = "无声明此权限的应用")
 
-            allow == null -> item(key = "need_shizuku", contentType = "status") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    BasicComponent(title = "读取状态中…（需要 Shizuku）")
-                }
-            }
+            allow == null ->
+                MessageItem(key = "need_shizuku", title = "读取状态中…（需要 Shizuku）")
 
             else -> itemsIndexed(
                 items = installApps,
@@ -192,11 +154,11 @@ fun InstallPermsScreen(
                     BasicComponent(
                         title = app.label,
                         summary = app.packageName,
-                        enabled = ready && !loading && busyKey == null,
+                        enabled = ready && !loading && !busy,
                         onClick = { toggleInstallPerm(app.packageName, app.packageName !in allow) },
                         startAction = { AppIcon(packageName = app.packageName) },
                         endActions = {
-                            StatusSwitch(checked = app.packageName in allow, busy = busyKey != null)
+                            StatusSwitch(checked = app.packageName in allow, busy = busy)
                         },
                     )
                 }

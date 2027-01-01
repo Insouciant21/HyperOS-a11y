@@ -53,7 +53,7 @@ class ShellService : IShellService.Stub() {
 
     override fun installApk(apk: ParcelFileDescriptor?, flags: Int): String {
         if (apk == null) return "Error: null fd"
-        val tmp = tmpFile("apk")
+        val tmp = File("/data/local/tmp/a11ykit_install_${System.currentTimeMillis()}.apk")
         try {
             copyFd(apk, tmp)
             return installResult(sh("pm install${flagOpts(flags)} ${quote(tmp.absolutePath)}"))
@@ -135,9 +135,6 @@ class ShellService : IShellService.Stub() {
     override fun setAppOps(pkg: String, op: String, mode: String): String {
         return sh("cmd appops set --user current ${quote(pkg)} ${quote(op)} ${quote(mode)}")
     }
-
-    private fun tmpFile(ext: String) =
-        File("/data/local/tmp/a11ykit_install_${System.currentTimeMillis()}.$ext")
 
     private fun copyFd(pfd: ParcelFileDescriptor, target: File) {
         ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->

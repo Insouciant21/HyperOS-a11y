@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -30,6 +31,38 @@ internal class PermissionRefresh {
     fun finish(completedRequest: Int) {
         if (completedRequest == request) refreshing = false
     }
+}
+
+internal fun LazyListScope.MessageItem(
+    key: String,
+    title: String,
+    summary: String? = null,
+    onClick: (() -> Unit)? = null,
+    contentType: String = "status",
+) {
+    item(key = key, contentType = contentType) {
+        ListCard {
+            BasicComponent(title = title, summary = summary, onClick = onClick)
+        }
+    }
+}
+
+internal fun LazyListScope.PermissionErrorItems(error: String?, writeError: String?, onDismissWriteError: () -> Unit) {
+    (error ?: writeError)?.let { message ->
+        item(key = "error", contentType = "error") {
+            ListCard {
+                BasicComponent(
+                    title = if (error != null) "读取失败" else "上次操作失败（点击关闭）",
+                    summary = message,
+                    onClick = if (error == null) onDismissWriteError else null,
+                )
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.ShizukuBannerItem() {
+    item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
 }
 
 @Composable
@@ -54,7 +87,9 @@ internal fun PermissionList(
             modifier = Modifier.fillMaxSize().scrollEndHaptic(),
             overscrollEffect = null,
             contentPadding = contentPadding,
-            content = content,
-        )
+        ) {
+            ShizukuBannerItem()
+            content()
+        }
     }
 }

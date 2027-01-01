@@ -6,15 +6,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
@@ -27,13 +24,12 @@ private val iconCache = object : LruCache<String, ImageBitmap>(256) {}
 private val iconDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 @Composable
-fun AppIcon(packageName: String, size: Dp = 30.dp) {
+internal fun AppIcon(packageName: String) {
     val context = LocalContext.current
-    val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(1) }
+    val px = with(LocalDensity.current) { 30.dp.roundToPx().coerceAtLeast(1) }
     val cacheKey = "$packageName@$px"
-    val cached = remember(cacheKey) { iconCache.get(cacheKey) }
-    val img = cached ?: key(cacheKey) {
-        val bitmap by produceState<ImageBitmap?>(initialValue = null) {
+    val img by produceState<ImageBitmap?>(initialValue = iconCache.get(cacheKey), key1 = cacheKey) {
+        if (value == null) {
             value = withContext(iconDispatcher) {
                 iconCache.get(cacheKey) ?: runCatching {
                     context.packageManager.getApplicationIcon(packageName)
@@ -43,15 +39,12 @@ fun AppIcon(packageName: String, size: Dp = 30.dp) {
                 }.getOrNull()?.also { iconCache.put(cacheKey, it) }
             }
         }
-        bitmap
     }
-    if (img != null) {
+    img?.let { bitmap ->
         Image(
-            bitmap = img,
+            bitmap = bitmap,
             contentDescription = null,
-            modifier = Modifier.size(size),
+            modifier = Modifier.size(30.dp),
         )
-    } else {
-        Spacer(modifier = Modifier.size(size))
-    }
+    } ?: Spacer(modifier = Modifier.size(30.dp))
 }
