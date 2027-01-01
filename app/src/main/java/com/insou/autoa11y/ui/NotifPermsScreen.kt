@@ -1,8 +1,6 @@
 package com.insou.autoa11y.ui
 
-import android.content.ComponentName
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -12,24 +10,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import com.insou.autoa11y.data.notificationConnections
-import com.insou.autoa11y.shell.ShellState
-import com.insou.autoa11y.data.statusSummary
 import com.insou.autoa11y.data.DeviceStore
+import com.insou.autoa11y.data.ENABLED_NOTIFICATION_LISTENERS
 import com.insou.autoa11y.data.ServiceEntry
+import com.insou.autoa11y.data.enabledComponents
+import com.insou.autoa11y.data.normalizeComponent
+import com.insou.autoa11y.data.notificationConnections
+import com.insou.autoa11y.data.parseEnabledComponents
 import com.insou.autoa11y.shell.ShellGateway
+import com.insou.autoa11y.shell.ShellState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-
-private fun norm(c: String): String =
-    ComponentName.unflattenFromString(c)?.flattenToString() ?: c
 
 @Composable
 fun NotifPermsScreen(
@@ -47,19 +42,19 @@ fun NotifPermsScreen(
     var enabledListeners by remember { mutableStateOf<Set<String>>(emptySet()) }
     var writeError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var busyKey by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
     var connected by remember { mutableStateOf<Set<String>?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
     suspend fun reload() {
-        if (busyKey != null) return
+        if (busy) return
         refreshing = true
         try {
             val installed = DeviceStore.installedNotifListeners(context)
-            val granted = DeviceStore.enabledNotifListeners(context).map(::norm).toSet()
+            val granted = DeviceStore.enabledServices(context, ENABLED_NOTIFICATION_LISTENERS)
             listeners = installed
-            enabledListeners = granted.intersect(installed.map { it.component }.toSet())
+            enabledListeners = enabledComponents(granted, installed)
             error = null
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -71,15 +66,15 @@ fun NotifPermsScreen(
 
     ServiceRefresh(
         active = active,
-        setting = "enabled_notification_listeners",
-        writing = busyKey != null,
+        setting = ENABLED_NOTIFICATION_LISTENERS,
+        writing = busy,
         pull = pull,
         reload = { reload() },
         refreshConnections = {
             connected = try {
                 if (ShellGateway.state.value is ShellState.Ready) {
                     val snapshot = ShellGateway.call { it.notificationConnections() }
-                    notificationConnections(snapshot)?.map(::norm)?.toSet()
+                    notificationConnections(snapshot)?.mapTo(mutableSetOf(), ::normalizeComponent)
                 } else null
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -94,24 +89,22 @@ fun NotifPermsScreen(
     }
 
     fun toggleListener(entry: ServiceEntry, turnOn: Boolean) {
-        if (busyKey != null || refreshing) return
+        if (busy || refreshing) return
         writeError = null
         val previous = enabledListeners
-        val component = norm(entry.component)
-        busyKey = entry.component
-        enabledListeners = if (turnOn) previous + component else previous - component
+        busy = true
+        enabledListeners = if (turnOn) previous + entry.component else previous - entry.component
         scope.launch {
             try {
                 val result = ShellGateway.call { it.setNotificationListener(entry.component, turnOn) }
-                enabledListeners = result.split(':').filter { it.isNotBlank() }.map(::norm).toSet()
-                    .intersect(listeners.map { it.component }.toSet())
+                enabledListeners = enabledComponents(parseEnabledComponents(result), listeners)
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 enabledListeners = previous
                 val action = if (turnOn) "开启" else "关闭"
                 writeError = "上次$action「" + entry.label + "」失败：" + (e.message ?: e.toString())
             } finally {
-                busyKey = null
+                busy = false
             }
         }
     }
@@ -121,59 +114,34 @@ fun NotifPermsScreen(
         contentPadding = contentPadding,
         scrollBehavior = scrollBehavior,
         pull = pull,
-        canRefresh = active && busyKey == null,
+        canRefresh = active && !busy,
     ) {
-        item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
-
-        (error ?: writeError)?.let {
-            item(key = "error", contentType = "error") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    BasicComponent(
-                        title = if (error != null) "读取失败" else "上次操作失败（点击关闭）",
-                        summary = it,
-                        onClick = if (error == null) ({ writeError = null }) else null,
-                    )
-                }
-            }
-        }
+        PermissionErrorItems(error, writeError, onDismissWriteError = { writeError = null })
 
         item(key = "title", contentType = "section_title") {
             SmallTitle(text = "通知使用权（${listeners.size}）")
         }
 
         if (listeners.isEmpty()) {
-            item(key = "empty", contentType = "status") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    BasicComponent(title = "无已安装的监听服务")
-                }
-            }
+            MessageItem(key = "empty", title = "无已安装的监听服务")
         } else {
             itemsIndexed(
                 items = listeners,
                 key = { _, entry -> entry.component },
                 contentType = { _, _ -> "notif_perm_row" },
             ) { index, entry ->
-                val on = norm(entry.component) in enabledListeners
                 CardSegment(
                     isFirst = index == 0,
                     isLast = index == listeners.lastIndex,
                 ) {
                     BasicComponent(
                         title = entry.label,
-                        summary = entry.statusSummary(on, connected),
-                        enabled = busyKey == null && !refreshing,
-                        onClick = { toggleListener(entry, !on) },
+                        summary = entry.statusSummary(entry.component in enabledListeners, connected),
+                        enabled = !busy && !refreshing,
+                        onClick = { toggleListener(entry, entry.component !in enabledListeners) },
                         startAction = { AppIcon(packageName = entry.packageName) },
                         endActions = {
-                            StatusSwitch(checked = on, busy = busyKey != null || refreshing)
+                            StatusSwitch(checked = entry.component in enabledListeners, busy = busy || refreshing)
                         },
                     )
                 }

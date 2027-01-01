@@ -9,18 +9,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,13 +27,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.insou.autoa11y.shell.ShellGateway
 import com.insou.autoa11y.shell.ShellState
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
@@ -65,15 +60,13 @@ private val TabMetas = listOf(
 @Composable
 fun AppRoot() {
     var selected by rememberSaveable { mutableIntStateOf(0) }
-    val navItems = remember(selected) {
-        val glass = MiuixIcons.Glass
-        listOf(
-            GlassNavigationItem(icon = if (selected == 0) glass.Talkback else TalkbackOutline, label = TabMetas[0].title),
-            GlassNavigationItem(icon = if (selected == 1) InstallFill else InstallOutline, label = TabMetas[1].title),
-            GlassNavigationItem(icon = if (selected == 2) glass.LockFill else glass.LockOutline, label = TabMetas[2].title),
-            GlassNavigationItem(icon = if (selected == 3) glass.NotificationFill else glass.NotificationOutline, label = TabMetas[3].title),
-        )
-    }
+    val glass = MiuixIcons.Glass
+    val navItems = listOf(
+        GlassNavigationItem(icon = if (selected == 0) glass.Talkback else TalkbackOutline, label = TabMetas[0].title),
+        GlassNavigationItem(icon = if (selected == 1) InstallFill else InstallOutline, label = TabMetas[1].title),
+        GlassNavigationItem(icon = if (selected == 2) glass.LockFill else glass.LockOutline, label = TabMetas[2].title),
+        GlassNavigationItem(icon = if (selected == 3) glass.NotificationFill else glass.NotificationOutline, label = TabMetas[3].title),
+    )
 
     val surfaceColor = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop {
@@ -94,7 +87,7 @@ fun AppRoot() {
 
     val activeScrollBehavior = scrollBehaviors[selected]
     val activeListState = listStates[selected]
-    val isContentScrolled by remember(selected, activeListState, activeScrollBehavior) {
+    val isContentScrolled by remember(activeListState, activeScrollBehavior) {
         computedStateOf {
             activeListState.canScrollBackward || activeScrollBehavior.state.overscrollOffset < -1f
         }
@@ -141,17 +134,7 @@ fun AppRoot() {
         },
     ) { rootPadding ->
         val contentPadding = remember(rootPadding) {
-            object : PaddingValues {
-                override fun calculateLeftPadding(layoutDirection: LayoutDirection) =
-                    rootPadding.calculateLeftPadding(layoutDirection)
-
-                override fun calculateRightPadding(layoutDirection: LayoutDirection) =
-                    rootPadding.calculateRightPadding(layoutDirection)
-
-                override fun calculateTopPadding() = rootPadding.calculateTopPadding() + 4.dp
-
-                override fun calculateBottomPadding() = rootPadding.calculateBottomPadding() + 16.dp
-            }
+            rootPadding + PaddingValues(top = 4.dp, bottom = 16.dp)
         }
         Box(
             modifier = Modifier
@@ -159,45 +142,40 @@ fun AppRoot() {
                 .layerBackdrop(backdrop),
         ) {
             // Compose each page on first visit, then keep its state across tab switches.
-            KeepAlivePages(
-                selected = selected,
-                pages = listOf(
-                    {
-                        A11yScreen(
-                            active = selected == 0,
-                            contentPadding = contentPadding,
-                            listState = listStates[0],
-                            scrollBehavior = scrollBehaviors[0],
-                            onSubtitleChange = { subtitles[0] = it },
-                        )
-                    },
-                    {
-                        InstallScreen(
-                            contentPadding = contentPadding,
-                            listState = listStates[1],
-                            scrollBehavior = scrollBehaviors[1],
-                        )
-                    },
-                    {
-                        InstallPermsScreen(
-                            active = selected == 2,
-                            contentPadding = contentPadding,
-                            listState = listStates[2],
-                            scrollBehavior = scrollBehaviors[2],
-                            onSubtitleChange = { subtitles[2] = it },
-                        )
-                    },
-                    {
-                        NotifPermsScreen(
-                            active = selected == 3,
-                            contentPadding = contentPadding,
-                            listState = listStates[3],
-                            scrollBehavior = scrollBehaviors[3],
-                            onSubtitleChange = { subtitles[3] = it },
-                        )
-                    },
-                ),
-            )
+            TabPage(0, selected) {
+                A11yScreen(
+                    active = selected == 0,
+                    contentPadding = contentPadding,
+                    listState = listStates[0],
+                    scrollBehavior = scrollBehaviors[0],
+                    onSubtitleChange = { subtitles[0] = it },
+                )
+            }
+            TabPage(1, selected) {
+                InstallScreen(
+                    contentPadding = contentPadding,
+                    listState = listStates[1],
+                    scrollBehavior = scrollBehaviors[1],
+                )
+            }
+            TabPage(2, selected) {
+                InstallPermsScreen(
+                    active = selected == 2,
+                    contentPadding = contentPadding,
+                    listState = listStates[2],
+                    scrollBehavior = scrollBehaviors[2],
+                    onSubtitleChange = { subtitles[2] = it },
+                )
+            }
+            TabPage(3, selected) {
+                NotifPermsScreen(
+                    active = selected == 3,
+                    contentPadding = contentPadding,
+                    listState = listStates[3],
+                    scrollBehavior = scrollBehaviors[3],
+                    onSubtitleChange = { subtitles[3] = it },
+                )
+            }
         }
     }
 }
@@ -231,11 +209,7 @@ internal fun ShizukuBanner() {
 
 @Composable
 private fun Banner(title: String, summary: String, action: String, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .padding(horizontal = 12.dp)
-            .padding(bottom = 12.dp),
-    ) {
+    ListCard {
         ArrowPreference(
             title = title,
             summary = summary,
@@ -250,26 +224,11 @@ private fun Banner(title: String, summary: String, action: String, onClick: () -
     }
 }
 
-/** Each tab owns a stable composition group, including before its first visit. */
-@Composable
-private fun KeepAlivePages(
-    selected: Int,
-    pages: List<@Composable () -> Unit>,
-) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        pages.forEachIndexed { i, page ->
-            key(i) {
-                TabPage(i, selected, page)
-            }
-        }
-    }
-}
-
 @Composable
 private fun TabPage(i: Int, selected: Int, page: @Composable () -> Unit) {
     val isActive = i == selected
     var visited by remember { mutableStateOf(isActive) }
-    if (isActive && !visited) SideEffect { visited = true }
+    if (isActive) visited = true
     val alpha by animateFloatAsState(
         targetValue = if (isActive) 1f else 0f,
         animationSpec = tween(220),
@@ -280,7 +239,7 @@ private fun TabPage(i: Int, selected: Int, page: @Composable () -> Unit) {
         animationSpec = tween(300, easing = EaseOut),
         label = "slide$i",
     )
-    if (!visited && !isActive) return
+    if (!visited) return
     Box(
         modifier = Modifier
             .fillMaxSize()

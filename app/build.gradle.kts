@@ -42,12 +42,11 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.activity.compose)
     implementation(libs.core.ktx)
-    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.runtime.compose)
 
     implementation(libs.miuix.ui)
     implementation(libs.miuix.blur)
     implementation(libs.miuix.glass)
-    implementation(libs.miuix.material)
     implementation(libs.miuix.glass.icons)
     implementation(libs.miuix.preference)
     implementation(libs.miuix.squircle)

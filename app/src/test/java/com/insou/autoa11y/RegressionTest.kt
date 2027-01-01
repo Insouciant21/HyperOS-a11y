@@ -1,8 +1,10 @@
 package com.insou.autoa11y
 
 import com.insou.autoa11y.data.ServiceEntry
+import com.insou.autoa11y.data.enabledComponents
+import com.insou.autoa11y.data.OP_INSTALL
 import com.insou.autoa11y.data.notificationConnections
-import com.insou.autoa11y.data.statusSummary
+import com.insou.autoa11y.data.requestsInstallPermission
 import com.insou.autoa11y.data.confirmedInstallGrants
 import com.insou.autoa11y.installer.ApkAnalyzer
 import com.insou.autoa11y.installer.ApkKind
@@ -53,6 +55,13 @@ class RegressionTest {
         assertEquals(setOf("app.first"), allowed)
     }
 
+    @Test fun installDeclarationMatchesManifestPermissionNotAppOpsShortName() {
+        assertEquals(true, requestsInstallPermission(arrayOf("android.permission.REQUEST_INSTALL_PACKAGES")))
+        assertEquals(false, requestsInstallPermission(arrayOf(OP_INSTALL)))
+        assertEquals(false, requestsInstallPermission(null))
+        assertEquals(false, requestsInstallPermission(emptyArray()))
+    }
+
     @Test fun explicitUidModeOverridesPackageMode() {
         val allowed = confirmedInstallGrants("com.example", setOf("com.example")) {
             "Uid mode: REQUEST_INSTALL_PACKAGES: ignore\nREQUEST_INSTALL_PACKAGES: allow"
@@ -81,6 +90,11 @@ class RegressionTest {
 
     @Test fun enablingDoesNotDuplicateShortNames() {
         assertEquals("a/a.A", updatedServices("a/.A", "a/a.A", true))
+    }
+
+    @Test fun enabledComponentsKeepsOnlyInstalledServices() {
+        val installed = listOf(ServiceEntry("A", "a/a.A", "a", "App A"))
+        assertEquals(setOf("a/a.A"), enabledComponents(setOf("a/a.A", "b/b.B"), installed))
     }
 
     private fun detect(vararg entries: String): ApkKind {

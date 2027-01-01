@@ -1,9 +1,9 @@
 package com.insou.autoa11y.ui
 
-import android.content.ComponentName
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -13,23 +13,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import com.insou.autoa11y.data.statusSummary
 import com.insou.autoa11y.data.DeviceStore
 import com.insou.autoa11y.data.ServiceEntry
+import com.insou.autoa11y.data.enabledComponents
+import com.insou.autoa11y.data.parseEnabledComponents
 import com.insou.autoa11y.shell.ShellGateway
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-
-private fun norm(c: String): String =
-    ComponentName.unflattenFromString(c)?.flattenToString() ?: c
 
 @Composable
 fun A11yScreen(
@@ -48,13 +43,13 @@ fun A11yScreen(
     var groupedEnabled by remember { mutableStateOf<Set<String>>(emptySet()) }
     var writeError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var busyComponent by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
     var connected by remember { mutableStateOf<Set<String>?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
     suspend fun reload() {
-        if (busyComponent != null) return
+        if (busy) return
         refreshing = true
         try {
             val installed = DeviceStore.installedA11y(context).ifEmpty {
@@ -62,7 +57,7 @@ fun A11yScreen(
                 delay(500)
                 DeviceStore.installedA11y(context)
             }
-            val cur = DeviceStore.enabledA11y(context).map(::norm).toSet()
+            val cur = DeviceStore.enabledServices(context, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
                 .intersect(installed.map { it.component }.toSet())
             entries = installed
             enabled = cur
@@ -78,8 +73,8 @@ fun A11yScreen(
 
     ServiceRefresh(
         active = active,
-        setting = android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-        writing = busyComponent != null,
+        setting = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        writing = busy,
         pull = pull,
         reload = { reload() },
         refreshConnections = {
@@ -98,18 +93,16 @@ fun A11yScreen(
     }
 
     fun toggle(entry: ServiceEntry, turnOn: Boolean) {
-        if (busyComponent != null || refreshing) return
+        if (busy || refreshing) return
         writeError = null
         val previous = enabled
-        val component = norm(entry.component)
-        busyComponent = entry.component
-        enabled = if (turnOn) enabled + component else enabled - component
+        busy = true
+        enabled = if (turnOn) enabled + entry.component else enabled - entry.component
         val started = SystemClock.uptimeMillis()
         scope.launch {
             try {
                 val result = ShellGateway.call { it.setA11yEnabled(entry.component, turnOn) }
-                enabled = result.split(':').filter { it.isNotBlank() }.map(::norm).toSet()
-                    .intersect(entries.map { it.component }.toSet())
+                enabled = enabledComponents(parseEnabledComponents(result), entries)
                 // Keep this switch composed while its spring settles, then regroup.
                 delay((350L - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0L))
                 groupedEnabled = enabled
@@ -119,7 +112,7 @@ fun A11yScreen(
                 val action = if (turnOn) "开启" else "关闭"
                 writeError = "上次$action「" + entry.label + "」失败：" + (e.message ?: e.toString())
             } finally {
-                busyComponent = null
+                busy = false
             }
         }
     }
@@ -133,21 +126,26 @@ fun A11yScreen(
         contentPadding = contentPadding,
         scrollBehavior = scrollBehavior,
         pull = pull,
-        canRefresh = active && busyComponent == null,
+        canRefresh = active && !busy,
     ) {
-        item(key = "shizuku_banner", contentType = "banner") { ShizukuBanner() }
+        PermissionErrorItems(error, writeError, onDismissWriteError = { writeError = null })
 
-        (error ?: writeError)?.let {
-            item(key = "error", contentType = "error") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+        fun LazyListScope.groupItems(group: List<ServiceEntry>, keyPrefix: String) {
+            itemsIndexed(
+                items = group,
+                key = { _, entry -> "$keyPrefix:${entry.component}" },
+                contentType = { _, _ -> "service_row" },
+            ) { index, entry ->
+                CardSegment(
+                    isFirst = index == 0,
+                    isLast = index == group.lastIndex,
                 ) {
-                    BasicComponent(
-                        title = if (error != null) "读取失败" else "上次操作失败（点击关闭）",
-                        summary = it,
-                        onClick = if (error == null) ({ writeError = null }) else null,
+                    ServiceRow(
+                        entry = entry,
+                        checked = entry.component in enabled,
+                        connected = connected,
+                        busy = busy || refreshing,
+                        onToggle = { t -> toggle(entry, t) },
                     )
                 }
             }
@@ -157,58 +155,16 @@ fun A11yScreen(
             item(key = "on_title", contentType = "section_title") {
                 SmallTitle(text = "已开启（${on.size}）")
             }
-            itemsIndexed(
-                items = on,
-                key = { _, entry -> "on:${entry.component}" },
-                contentType = { _, _ -> "service_row" },
-            ) { index, entry ->
-                CardSegment(
-                    isFirst = index == 0,
-                    isLast = index == on.lastIndex,
-                ) {
-                    ServiceRow(
-                        entry = entry,
-                        checked = entry.component in enabled,
-                        connected = connected,
-                        busy = busyComponent != null || refreshing,
-                        onToggle = { t -> toggle(entry, t) },
-                    )
-                }
-            }
+            groupItems(on, "on")
         }
 
         item(key = "off_title", contentType = "section_title") {
             SmallTitle(text = "未开启（${off.size}）")
         }
         if (off.isEmpty()) {
-            item(key = "off_empty", contentType = "empty") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    BasicComponent(title = "无")
-                }
-            }
+            MessageItem(key = "off_empty", title = "无", contentType = "empty")
         } else {
-            itemsIndexed(
-                items = off,
-                key = { _, entry -> "off:${entry.component}" },
-                contentType = { _, _ -> "service_row" },
-            ) { index, entry ->
-                CardSegment(
-                    isFirst = index == 0,
-                    isLast = index == off.lastIndex,
-                ) {
-                    ServiceRow(
-                        entry = entry,
-                        checked = entry.component in enabled,
-                        connected = connected,
-                        busy = busyComponent != null || refreshing,
-                        onToggle = { t -> toggle(entry, t) },
-                    )
-                }
-            }
+            groupItems(off, "off")
         }
     }
 }
