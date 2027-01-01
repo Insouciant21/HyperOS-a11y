@@ -2,7 +2,9 @@ package com.insou.autoa11y
 
 import com.insou.autoa11y.data.ServiceEntry
 import com.insou.autoa11y.data.enabledComponents
+import com.insou.autoa11y.data.OP_INSTALL
 import com.insou.autoa11y.data.notificationConnections
+import com.insou.autoa11y.data.requestsInstallPermission
 import com.insou.autoa11y.data.confirmedInstallGrants
 import com.insou.autoa11y.installer.ApkAnalyzer
 import com.insou.autoa11y.installer.ApkKind
@@ -51,6 +53,13 @@ class RegressionTest {
         }
         assertEquals(listOf("app.first", "app.clone"), queried)
         assertEquals(setOf("app.first"), allowed)
+    }
+
+    @Test fun installDeclarationMatchesManifestPermissionNotAppOpsShortName() {
+        assertEquals(true, requestsInstallPermission(arrayOf("android.permission.REQUEST_INSTALL_PACKAGES")))
+        assertEquals(false, requestsInstallPermission(arrayOf(OP_INSTALL)))
+        assertEquals(false, requestsInstallPermission(null))
+        assertEquals(false, requestsInstallPermission(emptyArray()))
     }
 
     @Test fun explicitUidModeOverridesPackageMode() {

@@ -14,7 +14,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
-internal const val OP_INSTALL = "REQUEST_INSTALL_PACKAGES"
+internal const val OP_INSTALL = "REQUEST_INSTALL_PACKAGES" // AppOps name, not the Manifest permission
 
 data class ServiceEntry(
     val label: String,
@@ -92,6 +92,9 @@ internal fun confirmedInstallGrants(
             else "$OP_INSTALL: allow" in modes
         }.toSet()
 
+internal fun requestsInstallPermission(requestedPermissions: Array<String>?): Boolean =
+    requestedPermissions?.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES) == true
+
 object DeviceStore {
 
     // Keep only manifest decisions. Recheck changed packages and resolve current labels.
@@ -115,7 +118,7 @@ object DeviceStore {
             val info = pkg.applicationInfo ?: continue
             val declaration = previous[name]?.takeIf { it.updated == pkg.lastUpdateTime } ?: try {
                 val permissions = pm.getPackageInfo(name, PackageManager.GET_PERMISSIONS).requestedPermissions
-                Declaration(pkg.lastUpdateTime, permissions?.contains(OP_INSTALL) == true)
+                Declaration(pkg.lastUpdateTime, requestsInstallPermission(permissions))
             } catch (_: PackageManager.NameNotFoundException) {
                 continue // Removed during enumeration.
             }

@@ -94,6 +94,7 @@ fun InstallScreen(
     fun install() {
         val s = staged ?: return
         if (installing) return
+        val options = optionFlags
         installing = true
         result = null
         scope.launch {
@@ -101,9 +102,9 @@ fun InstallScreen(
                 result = ShellGateway.call { service ->
                     ParcelFileDescriptor.open(s.cacheFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                         if (s.kind == ApkKind.SPLIT_BUNDLE) {
-                            service.installSplits(fd, s.info?.packageName.orEmpty(), optionFlags)
+                            service.installSplits(fd, s.info?.packageName.orEmpty(), options)
                         } else {
-                            service.installApk(fd, optionFlags)
+                            service.installApk(fd, options)
                         }
                     }
                 }
